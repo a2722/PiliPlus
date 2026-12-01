@@ -519,6 +519,86 @@ abstract final class LoginHttp {
     }
   }
 
+  // 风控验证手机（scene=secLogin 新形态）：提交短信验证码，返回 data.code
+  static Future safeCenterSecVerify({
+    String? verifyType,
+    required String tmpCode,
+    required String captchaKey,
+    required String code,
+  }) async {
+    Map<String, String> data = {
+      'verify_type': verifyType ?? 'sms',
+      'tmp_code': tmpCode,
+      'captcha_key': captchaKey,
+      'code': code,
+    };
+    AppSign.appSign(data);
+    _logReq('safeCenterSecVerify', Api.safeCenterSecVerify, data);
+    final res = await Request().post(
+      Api.safeCenterSecVerify,
+      data: data,
+      options: Options(
+        contentType: Headers.formUrlEncodedContentType,
+        headers: {"Referer": "https://passport.bilibili.com/"},
+      ),
+    );
+    _logRes('safeCenterSecVerify', res);
+    if (res.data is Map && res.data['code'] == 0) {
+      return {'status': true, 'data': res.data['data']};
+    }
+    return {
+      'status': false,
+      'code': res.data is Map ? res.data['code'] : -1,
+      'msg': res.data is Map ? res.data['message'] : '${res.data}',
+      'data': res.data is Map ? res.data['data'] : res.data,
+    };
+  }
+
+  // 风控验证成功后，用 code 换登录 cookie（从响应头 Set-Cookie 解析）
+  static Future webExchangeCookie({
+    required String source,
+    required String code,
+    required String goUrl,
+  }) async {
+    final Map<String, String> data = {
+      'source': source.isEmpty ? 'main_web' : source,
+      'code': code,
+      'go_url': goUrl,
+    };
+    _logReq('webExchangeCookie', Api.webExchangeCookie, data);
+    final res = await Request().post(
+      Api.webExchangeCookie,
+      data: data,
+      options: Options(
+        contentType: Headers.formUrlEncodedContentType,
+        responseType: ResponseType.plain,
+        headers: {"Referer": "https://passport.bilibili.com/"},
+      ),
+    );
+    _logRes('webExchangeCookie', res);
+    final Map<String, String> cookies = <String, String>{};
+    final List<String>? setCookies = res.headers.map['set-cookie'];
+    if (setCookies != null) {
+      for (final raw in setCookies) {
+        final first = raw.split(';').first.trim();
+        final eq = first.indexOf('=');
+        if (eq > 0) {
+          final name = first.substring(0, eq).trim();
+          final value = first.substring(eq + 1).trim();
+          if (name.isNotEmpty && value.isNotEmpty) cookies[name] = value;
+        }
+      }
+    }
+    loginLog('webExchangeCookie.cookies', <String, dynamic>{
+      'names': cookies.keys.toList(),
+      'hasSessData': cookies.containsKey('SESSDATA'),
+    });
+    if (cookies.containsKey('SESSDATA') && cookies.containsKey('DedeUserID')) {
+      return {'status': true, 'cookies': cookies};
+    }
+    return {'status': false, 'cookies': cookies, 'msg': '未获取到登录凭证'};
+  }
+
   // 风控验证手机：用oauthCode换回accessToken
   static Future oauth2AccessToken({
     required String code,
