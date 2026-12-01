@@ -500,6 +500,18 @@ class LoginPageController extends GetxController
               TextButton(
                 child: const Text("发送验证码"),
                 onPressed: () async {
+                  // 设备/账号被信任时，风控短信可能不需要极验：先直接发一次
+                  final directRes = await LoginHttp.safeCenterSmsCode(
+                    smsType: scene,
+                    tmpCode: tmpToken,
+                    refererUrl: riskUrl,
+                  );
+                  if (directRes['status']) {
+                    SmartDialog.showToast("短信验证码已发送，请查收");
+                    captchaKey = directRes['data']['captcha_key'];
+                    return;
+                  }
+                  loginLog('sendSmsCode.directFailed', directRes);
                   final preCaptureRes = await LoginHttp.preCapture();
                   if (!preCaptureRes['status'] ||
                       preCaptureRes['data'] == null) {
