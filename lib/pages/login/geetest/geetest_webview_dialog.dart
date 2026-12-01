@@ -210,7 +210,7 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
             useShouldOverrideUrlLoading: true,
             userAgent: BrowserUa.mob,
             mixedContentMode: .MIXED_CONTENT_ALWAYS_ALLOW,
-            incognito: true,
+            incognito: false,
             allowFileAccess: false,
             allowsLinkPreview: false,
             allowContentAccess: false,
@@ -256,6 +256,7 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
             });
           },
           onWebViewCreated: (ctr) {
+            loginLog('geetest.webViewCreated', 'ok');
             ctr
               ..addJavaScriptHandler(
                 handlerName: 'success',
