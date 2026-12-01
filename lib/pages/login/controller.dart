@@ -151,7 +151,9 @@ class LoginPageController extends GetxController
         challenge: geeChallenge,
         token: captchaData.token,
       );
-      if (Platform.isIOS && canRefreshRegistration) {
+      // v4 的 gt 不被 v3 的 gettype.php 识别，会误判 error_34，
+      // 因此只对 v3 做「配置失效则整套刷新」的兜底（#3484）。
+      if (Platform.isIOS && canRefreshRegistration && !isV4) {
         // Only SMS verification supports a new registration from preCapture.
         final resolved = await resolveLoginCaptcha(
           session,
@@ -167,6 +169,7 @@ class LoginPageController extends GetxController
         if (isClosed) return;
         if (resolved == null) {
           loginLog('captcha.resolveFailed', 'preCapture 未返回可用的极验配置');
+          await copyLoginLog();
           SmartDialog.showToast('验证码服务暂时不可用，请稍后重试或使用扫码登录');
           return;
         }
@@ -259,6 +262,7 @@ class LoginPageController extends GetxController
       SmartDialog.showToast('验证成功');
     } catch (e, s) {
       loginLog('captcha.exception', '$e\n$s');
+      await copyLoginLog();
       if (!isClosed) {
         SmartDialog.showToast('加载验证码失败，请稍后重试或使用扫码登录');
       }
