@@ -127,16 +127,20 @@ class LoginPageController extends GetxController
     String geeChallenge,
     VoidCallback onSuccess, {
     bool canRefreshRegistration = false,
+    String? recaptchaType,
   }) async {
     if (_isVerifyingCaptcha || isClosed) return;
     _isVerifyingCaptcha = true;
     var succeeded = false;
+    final bool isV4 = recaptchaType == 'geetest4';
     loginLog('captcha.start', <String, dynamic>{
       'gt': geeGt,
       'challenge': maskValue(geeChallenge),
       'token': maskValue(captchaData.token),
       'canRefreshRegistration': canRefreshRegistration,
       'isIOS': Platform.isIOS,
+      'recaptchaType': recaptchaType,
+      'isV4': isV4,
     });
     try {
       captchaData
@@ -177,42 +181,82 @@ class LoginPageController extends GetxController
       final res = await GeetestWebviewDialog.geetest(
         session.gt,
         session.challenge,
+        isV4: isV4,
       );
       loginLog('captcha.dialogResult', res == null ? 'null / closed' : res);
       if (res == null || isClosed) return;
-      // 极验 v4：{lot_number, captcha_output, pass_token, gen_time}
-      final lotNumber = res['lot_number'];
-      final captchaOutput = res['captcha_output'];
-      final passToken = res['pass_token'];
-      final genTime = res['gen_time'];
-      if (lotNumber is! String ||
-          lotNumber.isEmpty ||
-          captchaOutput is! String ||
-          captchaOutput.isEmpty ||
-          passToken is! String ||
-          passToken.isEmpty ||
-          genTime is! String ||
-          genTime.isEmpty) {
-        loginLog('captcha.invalid', res);
-        SmartDialog.showToast('验证结果不完整，请重试');
-        return;
+      if (isV4) {
+        // 极验 v4：{lot_number, captcha_output, pass_token, gen_time}
+        final lotNumber = res['lot_number'];
+        final captchaOutput = res['captcha_output'];
+        final passToken = res['pass_token'];
+        final genTime = res['gen_time'];
+        if (lotNumber is! String ||
+            lotNumber.isEmpty ||
+            captchaOutput is! String ||
+            captchaOutput.isEmpty ||
+            passToken is! String ||
+            passToken.isEmpty ||
+            genTime is! String ||
+            genTime.isEmpty) {
+          loginLog('captcha.invalid', res);
+          SmartDialog.showToast('验证结果不完整，请重试');
+          return;
+        }
+        captchaData
+          ..validate = null
+          ..seccode = null
+          ..token = session.token
+          ..lotNumber = lotNumber
+          ..captchaOutput = captchaOutput
+          ..passToken = passToken
+          ..genTime = genTime
+          ..geetest = GeetestData(
+            challenge: session.challenge,
+            gt: session.gt,
+          );
+        loginLog('captcha.ok', <String, dynamic>{
+          'type': 'geetest4',
+          'lotNumber': lotNumber,
+          'captchaOutput': captchaOutput,
+          'passToken': maskValue(passToken),
+          'genTime': genTime,
+        });
+      } else {
+        // 极验 v3：{geetest_challenge, geetest_validate, geetest_seccode}
+        final v3Challenge = res['geetest_challenge'];
+        final v3Validate = res['geetest_validate'];
+        final v3Seccode = res['geetest_seccode'];
+        if (v3Validate is! String ||
+            v3Validate.isEmpty ||
+            v3Seccode is! String ||
+            v3Seccode.isEmpty) {
+          loginLog('captcha.invalid', res);
+          SmartDialog.showToast('验证结果不完整，请重试');
+          return;
+        }
+        captchaData
+          ..lotNumber = null
+          ..captchaOutput = null
+          ..passToken = null
+          ..genTime = null
+          ..token = session.token
+          ..validate = v3Validate
+          ..seccode = v3Seccode
+          ..geetest = GeetestData(
+            challenge: v3Challenge is String && v3Challenge.isNotEmpty
+                ? v3Challenge
+                : session.challenge,
+            gt: session.gt,
+          );
+        loginLog('captcha.ok', <String, dynamic>{
+          'type': 'geetest',
+          'validate': v3Validate,
+          'seccode': maskValue(v3Seccode),
+          'challenge': v3Challenge,
+        });
       }
-      captchaData
-        ..token = session.token
-        ..lotNumber = lotNumber
-        ..captchaOutput = captchaOutput
-        ..passToken = passToken
-        ..genTime = genTime
-        ..validate = lotNumber
-        ..seccode = captchaOutput
-        ..geetest = GeetestData(challenge: session.challenge, gt: session.gt);
       succeeded = true;
-      loginLog('captcha.ok', <String, dynamic>{
-        'lotNumber': lotNumber,
-        'captchaOutput': captchaOutput,
-        'passToken': maskValue(passToken),
-        'genTime': genTime,
-      });
       SmartDialog.showToast('验证成功');
     } catch (e, s) {
       loginLog('captcha.exception', '$e\n$s');
