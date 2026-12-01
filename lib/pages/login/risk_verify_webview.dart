@@ -26,8 +26,12 @@ class RiskVerifyWebview extends StatefulWidget {
 
   final String url;
 
-  static Future<Map<String, String>?> open(String url) {
-    return Get.to<Map<String, String>>(() => RiskVerifyWebview(url: url));
+  static Future<Map<String, String>?> open(String url) async {
+    final result = Get.to<Map<String, String>>(
+      () => RiskVerifyWebview(url: url),
+    );
+    if (result == null) return null;
+    return result;
   }
 
   @override
