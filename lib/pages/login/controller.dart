@@ -186,7 +186,11 @@ class LoginPageController extends GetxController
         isV4: isV4,
       );
       loginLog('captcha.dialogResult', res == null ? 'null / closed' : res);
-      if (res == null || isClosed) return;
+      if (res == null || isClosed) {
+        // 用户关闭验证弹窗（尤其空白页）时，把 webview 诊断日志带到剪贴板
+        await copyLoginLog();
+        return;
+      }
       if (isV4) {
         // 极验 v4：{lot_number, captcha_output, pass_token, gen_time}
         final lotNumber = res['lot_number'];
