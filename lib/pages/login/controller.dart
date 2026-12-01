@@ -723,6 +723,7 @@ class LoginPageController extends GetxController
                           safeCenterSendSmsCodeRes['data']['captcha_key'];
                     },
                     canRefreshRegistration: true,
+                    recaptchaType: preCaptureRes['data']['recaptcha_type'],
                   );
                 },
               ),
@@ -829,7 +830,12 @@ class LoginPageController extends GetxController
           String geeGt = captureUri.queryParameters['gee_gt']!;
           String geeChallenge = captureUri.queryParameters['gee_challenge']!;
 
-          getCaptcha(geeGt, geeChallenge, loginByPassword);
+          getCaptcha(
+            geeGt,
+            geeChallenge,
+            loginByPassword,
+            recaptchaType: captureUri.queryParameters['recaptcha_type'],
+          );
           break;
         default:
           loginLog('loginByPassword.failed', res);
@@ -968,11 +974,13 @@ class LoginPageController extends GetxController
           String? captureUrl = res['data']?['recaptcha_url'];
           String? geeGt;
           String? geeChallenge;
+          String? recaptchaType;
           if (captureUrl != null && captureUrl.isNotEmpty) {
             Uri captureUri = Uri.parse(captureUrl);
             captchaData.token = captureUri.queryParameters['recaptcha_token'];
             geeGt = captureUri.queryParameters['gee_gt'];
             geeChallenge = captureUri.queryParameters['gee_challenge'];
+            recaptchaType = captureUri.queryParameters['recaptcha_type'];
           }
 
           if (!isGeeArgumentValid(geeGt, geeChallenge)) {
@@ -991,6 +999,7 @@ class LoginPageController extends GetxController
             }
             geeGt = preCaptureRes['data']['gee_gt'];
             geeChallenge = preCaptureRes['data']['gee_challenge'];
+            recaptchaType = preCaptureRes['data']['recaptcha_type'];
             captchaData.token = preCaptureRes['data']['recaptcha_token'];
           }
 
@@ -1004,6 +1013,7 @@ class LoginPageController extends GetxController
             geeChallenge!,
             sendSmsCode,
             canRefreshRegistration: true,
+            recaptchaType: recaptchaType,
           );
           break;
         default:
