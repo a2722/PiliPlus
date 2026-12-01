@@ -11,9 +11,11 @@ import 'package:material_ui/material_ui.dart';
 
 /// 极验验证码弹窗，同时支持 v3（fullpage）与 v4（gcaptcha4）。
 ///
-/// B 站 2026-11 起 /x/safecenter/captcha/pre 可能返回 recaptcha_type=geetest4，
-/// gee_gt 即 v4 的 captchaId；旧环境仍可能返回 recaptcha_type=geetest（v3）。
-/// 调用方需按 recaptcha_type 传入 isV4，避免用错加载器导致空白。
+/// 关键坑：v4 的 gt4.js 含中文（198 个 CJK 字符）。iOS WKWebView 用
+/// loadHTMLString(initialData) 时页面被当作 UTF-16，子资源也继承 UTF-16，
+/// 含非 ASCII 的 JS 会解析失败并「静默不加载」（WebKit bug 137756）。
+/// 因此 iOS 上改为 loadRequest 加载一个真实 UTF-8 页面，再用
+/// evaluateJavascript 注入极验，保证 gt4.js 以 UTF-8 解析。
 class GeetestWebviewDialog extends StatefulWidget {
   const GeetestWebviewDialog(
     this.gt,
@@ -43,84 +45,112 @@ class GeetestWebviewDialog extends StatefulWidget {
 }
 
 class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
+  bool _injected = false;
+
   static const _v4JsUri = 'https://static.geetest.com/v4/gt4.js';
   static const _v3JsUri =
       'https://static.geetest.com/static/js/fullpage.0.0.0.js';
   static const _v3ConfigUri = 'https://api.geetest.com/gettype.php';
 
-  static String _bridge() => Platform.isLinux
-      ? 'R=(n,o)=>window.PiliPlus.postMessage(n+":"+JSON.stringify(o))'
-      : 'R=(n,o)=>window.flutter_inappwebview?.callHandler(n,o)';
+  // ---------- 注入脚本（iOS：loadRequest 后 evaluateJavascript 执行） ----------
 
-  static String _buildV4Html(String gt) {
-    return '<!DOCTYPE html><html><head>'
-        '<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">'
-        '</head>'
-        '<style>'
-        'html,body{margin:0;padding:0;background:transparent;overflow:hidden}'
-        '#cap{width:100%;min-height:320px;display:flex;align-items:center;justify-content:center}'
-        '#E{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;'
-        'color:#e63946;font-size:14px;padding:16px;text-align:center}'
-        '</style>'
-        '<body><div id="cap"></div><div id="E"></div><script>'
-        '${_bridge()};'
-        'window.onerror=function(m,s,l,c,e){'
-        'R("jserror",String(m)+" @ "+l+":"+c);return false;};'
-        'function boot(){'
-        '  R("log","gt4.js loaded, captchaId=$gt");'
-        '  if(typeof initGeetest4!=="function"){'
-        '    document.getElementById("E").textContent="验证码脚本加载失败";'
-        '    R("jserror","initGeetest4 missing");return;'
-        '  }'
-        '  initGeetest4({'
-        '    captchaId:"$gt",'
-        '    product:"bind",'
-        '    protocol:"https://",'
-        '    language:"zho",'
-        '    hideBar:[]'
-        '  },function(c){'
-        '    c.appendTo("#cap");'
-        '    c.onSuccess(function(){'
-        '      try{ R("success", c.getValidate()) }catch(e){ R("error", String(e)) }'
-        '    });'
-        '    c.onError(function(e){ R("error", JSON.stringify(e||{})) });'
-        '    c.onClose(function(){ R("close",{}) });'
-        '    c.showCaptcha();'
-        '  });'
-        '}'
-        '</script>'
-        '<script src="$_v4JsUri" onload="boot()" '
-        'onerror="document.getElementById(\'E\').textContent=\'验证码脚本加载失败\'"></script>'
-        '</body></html>';
-  }
+  String _injectV4() => '''
+(function(){
+  function R(n,o){ try{ window.flutter_inappwebview.callHandler(n,o); }catch(e){} }
+  try{
+    document.documentElement.innerHTML =
+      '<head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><style>html,body{margin:0;padding:0;background:#fff}#cap{width:100%;min-height:340px;display:flex;align-items:center;justify-content:center}#E{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#e63946;font-size:14px;padding:16px;text-align:center}</style></head>'
+      + '<body><div id="cap"></div><div id="E"></div></body>';
+  }catch(e){}
+  window.onerror=function(m,s,l,c,e){ R('jserror', String(m)+' @ '+l+':'+c); return false; };
+  R('log','inject v4 start');
+  var s=document.createElement('script');
+  s.charset='UTF-8';
+  s.src='$_v4JsUri';
+  s.onload=function(){
+    R('log','gt4.js loaded');
+    if(typeof initGeetest4!=='function'){ var el=document.getElementById('E'); if(el)el.textContent='验证码脚本加载失败'; R('jserror','initGeetest4 missing'); return; }
+    initGeetest4({captchaId:'${widget.gt}',product:'bind',protocol:'https://',language:'zho',hideBar:[]}, function(c){
+      c.appendTo('#cap');
+      c.onSuccess(function(){ try{ R('success', c.getValidate()); }catch(e){ R('error', String(e)); } });
+      c.onError(function(e){ R('error', e); });
+      c.onClose(function(){ R('close', {}); });
+      c.showCaptcha();
+    });
+  };
+  s.onerror=function(){ var el=document.getElementById('E'); if(el)el.textContent='验证码脚本加载失败'; R('error','gt4 script load failed'); };
+  document.head.appendChild(s);
+})();
+''';
 
-  static String _buildV3Html(String gt, String challenge) {
+  String _injectV3() => '''
+(function(){
+  function R(n,o){ try{ window.flutter_inappwebview.callHandler(n,o); }catch(e){} }
+  try{
+    document.documentElement.innerHTML =
+      '<head><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;padding:0;background:#fff}#E{color:red;text-align:center;padding:16px}</style></head>'
+      + '<body><div id="E"></div></body>';
+  }catch(e){}
+  R('log','inject v3 start');
+  var ts = Date.now();
+  window['geetest_'+ts] = function(d){
+    if(!d||d.status!='success'){ R('error', JSON.stringify(d||{})); return; }
+    var cfg = Object.assign({gt:'${widget.gt}',challenge:'${widget.challenge}',offline:false,new_captcha:true,product:'bind',width:'100%',https:true,protocol:'https://'}, d.data||{});
+    var obj = Geetest(cfg);
+    obj.onSuccess(function(){ R('success', obj.getValidate()); });
+    obj.onError(function(o){ R('error', o); });
+    obj.onClose(function(o){ R('close', o); });
+    obj.onReady(function(){ obj.verify(); });
+  };
+  var s1=document.createElement('script'); s1.charset='UTF-8';
+  s1.src='$_v3JsUri';
+  s1.onload=function(){
+    R('log','v3 fullpage loaded');
+    var s2=document.createElement('script'); s2.charset='UTF-8';
+    s2.src='$_v3ConfigUri?gt=${widget.gt}&callback=geetest_'+ts;
+    s2.onerror=function(){ var el=document.getElementById('E'); if(el)el.textContent='验证码脚本加载失败'; };
+    document.head.appendChild(s2);
+  };
+  s1.onerror=function(){ var el=document.getElementById('E'); if(el)el.textContent='验证码脚本加载失败'; R('error','v3 script load failed'); };
+  document.head.appendChild(s1);
+})();
+''';
+
+  // ---------- Linux 用的静态 HTML（LinuxWebview 走 initialHtml） ----------
+
+  static String _htmlV4(String gt) =>
+      '<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">'
+      '<style>html,body{margin:0;padding:0;background:#fff}#cap{width:100%;min-height:320px;display:flex;align-items:center;justify-content:center}#E{color:#e63946;text-align:center;padding:16px}</style>'
+      '</head><body><div id="cap"></div><div id="E"></div><script>'
+      'R=(n,o)=>window.PiliPlus.postMessage(n+":"+JSON.stringify(o));'
+      'window.onerror=function(m,s,l,c,e){R("jserror",String(m)+" @ "+l+":"+c);return false;};'
+      'function boot(){R("log","gt4 loaded");'
+      'if(typeof initGeetest4!=="function"){document.getElementById("E").textContent="验证码脚本加载失败";return;}'
+      'initGeetest4({captchaId:"$gt",product:"bind",protocol:"https://",language:"zho",hideBar:[]},function(c){'
+      'c.appendTo("#cap");c.onSuccess(function(){R("success",c.getValidate());});'
+      'c.onError(function(e){R("error",e);});c.onClose(function(){R("close",{});});c.showCaptcha();});}'
+      '</script><script src="$_v4JsUri" onload="boot()" onerror="document.getElementById(\'E\').textContent=\'验证码脚本加载失败\'"></script>'
+      '</body></html>';
+
+  static String _htmlV3(String gt, String challenge) {
     final ts = DateTime.now().millisecondsSinceEpoch;
-    final js =
+    return '<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width"></head>'
+        '<style>#E{color:red;text-align:center;padding:16px}</style>'
+        '<body><div id="E"></div><script>'
+        'R=(n,o)=>window.PiliPlus.postMessage(n+":"+JSON.stringify(o));'
         'var C,S,T,t;'
         'T=()=>{if(C&&S&&!t){t=Geetest(C).onSuccess(()=>R("success",t.getValidate())).onError(o=>R("error",o)).onClose(o=>R("close",o));t.onReady(()=>t.verify())}};'
-        'geetest_$ts=(d)=>{'
-        'if(!d||d.status!="success"){R("error",JSON.stringify(d));return};'
-        'C=Object.assign({gt:"$gt",challenge:"$challenge",offline:false,new_captcha:true,product:"bind",width:"100%",https:true,protocol:"https://"},d.data);T()'
-        '};'
+        'geetest_$ts=(d)=>{if(!d||d.status!="success"){R("error",JSON.stringify(d));return};'
+        'C=Object.assign({gt:"$gt",challenge:"$challenge",offline:false,new_captcha:true,product:"bind",width:"100%",https:true,protocol:"https://"},d.data);T()};'
         'G=()=>{S=1;T()};'
-        'E=()=>{document.getElementById("E").textContent="验证码加载失败";R("error","geetest script load failed")}';
-    return '<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width"></head>'
-        '<style>#E{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:red}</style>'
-        '<body><div id="E"></div>'
-        '<script>'
-        '${_bridge()};$js'
+        'E=()=>{document.getElementById("E").textContent="验证码加载失败";R("error","v3 script load failed")};'
         '</script>'
         '<script src="$_v3JsUri" onload="G()" onerror="E()"></script>'
         '<script src="$_v3ConfigUri?gt=$gt&callback=geetest_$ts" onerror="E()"></script>'
         '</body></html>';
   }
-
   @override
   Widget build(BuildContext context) {
-    final String html = widget.isV4
-        ? _buildV4Html(widget.gt)
-        : _buildV3Html(widget.gt, widget.challenge);
     loginLog('geetest.open', <String, dynamic>{
       'gt': widget.gt,
       'challenge': maskValue(widget.challenge),
@@ -128,11 +158,13 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
     });
 
     if (Platform.isLinux) {
+      final html =
+          widget.isV4 ? _htmlV4(widget.gt) : _htmlV3(widget.gt, widget.challenge);
       return AlertDialog(
         title: const Text('验证码'),
         content: SizedBox(
-          width: widget.isV4 ? 320 : 300,
-          height: widget.isV4 ? 420 : 400,
+          width: 320,
+          height: 420,
           child: LinuxWebview(
             initialHtml: html,
             userAgent: BrowserUa.mob,
@@ -147,11 +179,9 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
                   Get.back(result: data);
                 } catch (e) {
                   loginLog('geetest.decodeError', '$e / $dataStr');
-                  debugPrint('geetest decode error: $e');
                 }
               } else if (msgStr.startsWith("error:")) {
                 loginLog('geetest.error', msgStr);
-                debugPrint('geetest error: $msgStr');
               } else if (msgStr.startsWith("jserror:")) {
                 loginLog('geetest.jsError', msgStr);
               } else if (msgStr.startsWith("log:")) {
@@ -169,16 +199,17 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
       children: [
         InAppWebView(
           webViewEnvironment: webViewEnvironment,
+          // 用真实 UTF-8 页面作为载体，避免 loadHTMLString 的 UTF-16 子资源 bug
+          initialUrlRequest: URLRequest(
+            url: WebUri('https://passport.bilibili.com/'),
+          ),
           initialSettings: InAppWebViewSettings(
             clearCache: true,
             javaScriptEnabled: true,
-            forceDark: ForceDark.AUTO,
             useHybridComposition: true,
-            algorithmicDarkeningAllowed: true,
             useShouldOverrideUrlLoading: true,
             userAgent: BrowserUa.mob,
             mixedContentMode: .MIXED_CONTENT_ALWAYS_ALLOW,
-
             incognito: true,
             allowFileAccess: false,
             allowsLinkPreview: false,
@@ -186,7 +217,6 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
             useOnDownloadStart: false,
             geolocationEnabled: false,
             thirdPartyCookiesEnabled: false,
-            enterpriseAuthenticationAppLinkPolicyEnabled: false,
             saveFormData: false,
             safeBrowsingEnabled: false,
             isFraudulentWebsiteWarningEnabled: false,
@@ -194,32 +224,32 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
             databaseEnabled: false,
             cacheEnabled: false,
             cacheMode: .LOAD_NO_CACHE,
-
             horizontalScrollBarEnabled: false,
             verticalScrollBarEnabled: false,
             overScrollMode: .NEVER,
-
-            pageZoom: Platform.isIOS ? (widget.isV4 ? 2 : 3) : 1,
+            pageZoom: 1,
           ),
-          initialData: InAppWebViewInitialData(
-            data: html,
-            baseUrl: WebUri('https://passport.bilibili.com/'),
-          ),
-          onConsoleMessage: (controller, msg) {
+          onLoadStop: (ctr, url) async {
+            final u = url?.toString() ?? '';
+            loginLog('geetest.loadStop', u);
+            if (_injected) return;
+            _injected = true;
+            final js = widget.isV4 ? _injectV4() : _injectV3();
+            try {
+              await ctr.evaluateJavascript(source: js);
+              loginLog('geetest.injected', widget.isV4 ? 'v4' : 'v3');
+            } catch (e) {
+              loginLog('geetest.injectFailed', '$e');
+            }
+          },
+          onConsoleMessage: (ctr, msg) {
             loginLog('geetest.console', '${msg.messageLevel}: ${msg.message}');
           },
-          onLoadError: (controller, url, code, message) {
-            loginLog('geetest.loadError', <String, dynamic>{
-              'url': url?.toString(),
-              'code': code,
-              'message': message,
-            });
-          },
-          onReceivedError: (controller, request, error) {
+          onReceivedError: (ctr, req, err) {
             loginLog('geetest.receivedError', <String, dynamic>{
-              'url': request.url.toString(),
-              'type': error.type.toString(),
-              'description': error.description,
+              'url': req.url.toString(),
+              'type': err.type.toString(),
+              'desc': err.description,
             });
           },
           onWebViewCreated: (ctr) {
@@ -235,27 +265,19 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
                     }
                   }
                   loginLog('geetest.invalidResult', args);
-                  debugPrint('geetest invalid result: $args');
                 },
               )
               ..addJavaScriptHandler(
                 handlerName: 'error',
-                callback: (args) {
-                  loginLog('geetest.error', args);
-                  debugPrint('geetest error: $args');
-                },
+                callback: (args) => loginLog('geetest.error', args),
               )
               ..addJavaScriptHandler(
                 handlerName: 'jserror',
-                callback: (args) {
-                  loginLog('geetest.jsError', args);
-                },
+                callback: (args) => loginLog('geetest.jsError', args),
               )
               ..addJavaScriptHandler(
                 handlerName: 'log',
-                callback: (args) {
-                  loginLog('geetest.js', args);
-                },
+                callback: (args) => loginLog('geetest.js', args),
               )
               ..addJavaScriptHandler(
                 handlerName: 'close',
