@@ -201,7 +201,7 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
           webViewEnvironment: webViewEnvironment,
           // 用真实 UTF-8 页面作为载体，避免 loadHTMLString 的 UTF-16 子资源 bug
           initialUrlRequest: URLRequest(
-            url: WebUri('https://passport.bilibili.com/'),
+            url: WebUri('https://passport.bilibili.com/robots.txt'),
           ),
           initialSettings: InAppWebViewSettings(
             clearCache: true,
@@ -229,6 +229,9 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
             overScrollMode: .NEVER,
             pageZoom: 1,
           ),
+          onLoadStart: (ctr, url) {
+            loginLog('geetest.loadStart', url?.toString() ?? '');
+          },
           onLoadStop: (ctr, url) async {
             final u = url?.toString() ?? '';
             loginLog('geetest.loadStop', u);
