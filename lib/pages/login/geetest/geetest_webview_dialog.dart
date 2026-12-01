@@ -9,34 +9,50 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// 极验 v4（gcaptcha4）验证码弹窗。
+/// 极验验证码弹窗，同时支持 v3（fullpage）与 v4（gcaptcha4）。
 ///
-/// B 站自 2026-11 起 /x/safecenter/captcha/pre 返回 recaptcha_type=geetest4，
-/// gee_gt 即 v4 的 captchaId；旧的 v3 fullpage 加载器已无法加载该配置。
+/// B 站 2026-11 起 /x/safecenter/captcha/pre 可能返回 recaptcha_type=geetest4，
+/// gee_gt 即 v4 的 captchaId；旧环境仍可能返回 recaptcha_type=geetest（v3）。
+/// 调用方需按 recaptcha_type 传入 isV4，避免用错加载器导致空白。
 class GeetestWebviewDialog extends StatefulWidget {
-  const GeetestWebviewDialog(this.gt, this.challenge, {super.key});
+  const GeetestWebviewDialog(
+    this.gt,
+    this.challenge, {
+    super.key,
+    this.isV4 = true,
+  });
 
   final String gt;
   final String challenge;
+  final bool isV4;
 
   @override
   State<GeetestWebviewDialog> createState() => _GeetestWebviewDialogState();
 
-  static Future<Map<String, dynamic>?> geetest(String gt, String challenge) {
+  static Future<Map<String, dynamic>?> geetest(
+    String gt,
+    String challenge, {
+    bool isV4 = true,
+  }) {
     return showDialog<Map<String, dynamic>>(
       context: Get.context!,
-      builder: (context) => GeetestWebviewDialog(gt, challenge),
+      builder: (context) =>
+          GeetestWebviewDialog(gt, challenge, isV4: isV4),
     );
   }
 }
 
 class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
-  static const _gt4JsUri = 'https://static.geetest.com/v4/gt4.js';
+  static const _v4JsUri = 'https://static.geetest.com/v4/gt4.js';
+  static const _v3JsUri =
+      'https://static.geetest.com/static/js/fullpage.0.0.0.js';
+  static const _v3ConfigUri = 'https://api.geetest.com/gettype.php';
 
-  static String _buildHtml(String gt) {
-    final bridge = Platform.isLinux
-        ? 'R=(n,o)=>window.PiliPlus.postMessage(n+":"+JSON.stringify(o))'
-        : 'R=(n,o)=>window.flutter_inappwebview?.callHandler(n,o)';
+  static String _bridge() => Platform.isLinux
+      ? 'R=(n,o)=>window.PiliPlus.postMessage(n+":"+JSON.stringify(o))'
+      : 'R=(n,o)=>window.flutter_inappwebview?.callHandler(n,o)';
+
+  static String _buildV4Html(String gt) {
     return '<!DOCTYPE html><html><head>'
         '<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">'
         '</head>'
@@ -47,7 +63,7 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
         'color:#e63946;font-size:14px;padding:16px;text-align:center}'
         '</style>'
         '<body><div id="cap"></div><div id="E"></div><script>'
-        '$bridge;'
+        '${_bridge()};'
         'window.onerror=function(m,s,l,c,e){'
         'R("jserror",String(m)+" @ "+l+":"+c);return false;};'
         'function boot(){'
@@ -73,25 +89,50 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
         '  });'
         '}'
         '</script>'
-        '<script src="$_gt4JsUri" onload="boot()" '
+        '<script src="$_v4JsUri" onload="boot()" '
         'onerror="document.getElementById(\'E\').textContent=\'验证码脚本加载失败\'"></script>'
+        '</body></html>';
+  }
+
+  static String _buildV3Html(String gt, String challenge) {
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    final js =
+        'var C,S,T,t;'
+        'T=()=>{if(C&&S&&!t){t=Geetest(C).onSuccess(()=>R("success",t.getValidate())).onError(o=>R("error",o)).onClose(o=>R("close",o));t.onReady(()=>t.verify())}};'
+        'geetest_$ts=(d)=>{'
+        'if(!d||d.status!="success"){R("error",JSON.stringify(d));return};'
+        'C=Object.assign({gt:"$gt",challenge:"$challenge",offline:false,new_captcha:true,product:"bind",width:"100%",https:true,protocol:"https://"},d.data);T()'
+        '};'
+        'G=()=>{S=1;T()};'
+        'E=()=>{document.getElementById("E").textContent="验证码加载失败";R("error","geetest script load failed")}';
+    return '<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width"></head>'
+        '<style>#E{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:red}</style>'
+        '<body><div id="E"></div>'
+        '<script>'
+        '${_bridge()};$js'
+        '</script>'
+        '<script src="$_v3JsUri" onload="G()" onerror="E()"></script>'
+        '<script src="$_v3ConfigUri?gt=$gt&callback=geetest_$ts" onerror="E()"></script>'
         '</body></html>';
   }
 
   @override
   Widget build(BuildContext context) {
-    final html = _buildHtml(widget.gt);
+    final String html = widget.isV4
+        ? _buildV4Html(widget.gt)
+        : _buildV3Html(widget.gt, widget.challenge);
     loginLog('geetest.open', <String, dynamic>{
       'gt': widget.gt,
       'challenge': maskValue(widget.challenge),
+      'isV4': widget.isV4,
     });
 
     if (Platform.isLinux) {
       return AlertDialog(
         title: const Text('验证码'),
         content: SizedBox(
-          width: 320,
-          height: 420,
+          width: widget.isV4 ? 320 : 300,
+          height: widget.isV4 ? 420 : 400,
           child: LinuxWebview(
             initialHtml: html,
             userAgent: BrowserUa.mob,
@@ -158,7 +199,7 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
             verticalScrollBarEnabled: false,
             overScrollMode: .NEVER,
 
-            pageZoom: Platform.isIOS ? 2 : 1,
+            pageZoom: Platform.isIOS ? (widget.isV4 ? 2 : 3) : 1,
           ),
           initialData: InAppWebViewInitialData(data: html),
           onWebViewCreated: (ctr) {
