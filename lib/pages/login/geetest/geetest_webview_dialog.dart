@@ -201,7 +201,27 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
 
             pageZoom: Platform.isIOS ? (widget.isV4 ? 2 : 3) : 1,
           ),
-          initialData: InAppWebViewInitialData(data: html),
+          initialData: InAppWebViewInitialData(
+            data: html,
+            baseUrl: WebUri('https://passport.bilibili.com/'),
+          ),
+          onConsoleMessage: (controller, msg) {
+            loginLog('geetest.console', '${msg.messageLevel}: ${msg.message}');
+          },
+          onLoadError: (controller, url, code, message) {
+            loginLog('geetest.loadError', <String, dynamic>{
+              'url': url?.toString(),
+              'code': code,
+              'message': message,
+            });
+          },
+          onReceivedError: (controller, request, error) {
+            loginLog('geetest.receivedError', <String, dynamic>{
+              'url': request.url.toString(),
+              'type': error.type.toString(),
+              'description': error.description,
+            });
+          },
           onWebViewCreated: (ctr) {
             ctr
               ..addJavaScriptHandler(
