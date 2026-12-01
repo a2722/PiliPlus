@@ -11,7 +11,6 @@ import 'package:PiliPlus/models/common/account_type.dart';
 import 'package:PiliPlus/models/login/captcha_config.dart';
 import 'package:PiliPlus/models/login/model.dart';
 import 'package:PiliPlus/pages/login/geetest/geetest_webview_dialog.dart';
-import 'package:PiliPlus/pages/login/risk_verify_webview.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/login_debug.dart';
