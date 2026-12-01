@@ -11,11 +11,12 @@ import 'package:material_ui/material_ui.dart';
 
 /// 极验验证码弹窗，同时支持 v3（fullpage）与 v4（gcaptcha4）。
 ///
-/// 关键坑：v4 的 gt4.js 含中文（198 个 CJK 字符）。iOS WKWebView 用
-/// loadHTMLString(initialData) 时页面被当作 UTF-16，子资源也继承 UTF-16，
-/// 含非 ASCII 的 JS 会解析失败并「静默不加载」（WebKit bug 137756）。
-/// 因此 iOS 上改为 loadRequest 加载一个真实 UTF-8 页面，再用
-/// evaluateJavascript 注入极验，保证 gt4.js 以 UTF-8 解析。
+/// 历史坑：
+/// - v4 的 gt4.js 含中文，iOS WKWebView 的 loadHTMLString 会被当 UTF-16，
+///   子资源继承 UTF-16 导致脚本静默不加载（WebKit bug 137756）。
+/// - 因此 iOS 改用 loadRequest 加载真实 UTF-8 页面（robots.txt），
+///   再 evaluateJavascript 注入极验，保证 gt4.js 以 UTF-8 解析。
+/// - incognito:false，否则 loadRequest 在 nonPersistent data store 下不发起请求。
 class GeetestWebviewDialog extends StatefulWidget {
   const GeetestWebviewDialog(
     this.gt,
@@ -57,69 +58,91 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
   String _injectV4() => '''
 (function(){
   function R(n,o){ try{ window.flutter_inappwebview.callHandler(n,o); }catch(e){} }
+  R('log','v4-inject-start, loc='+location.href+', charset='+document.characterSet);
   try{
     document.documentElement.innerHTML =
-      '<head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><style>html,body{margin:0;padding:0;background:#fff}#cap{width:100%;min-height:340px;display:flex;align-items:center;justify-content:center}#E{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#e63946;font-size:14px;padding:16px;text-align:center}</style></head>'
+      '<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><style>html,body{margin:0;padding:0;background:#fff}#cap{width:100%;min-height:340px;display:flex;align-items:center;justify-content:center}#E{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#e63946;font-size:14px;padding:16px;text-align:center}</style></head>'
       + '<body><div id="cap"></div><div id="E"></div></body>';
-  }catch(e){}
+    R('log','v4-doc-rebuilt, charset='+document.characterSet+', head='+(document.head?'yes':'no'));
+  }catch(e){ R('error','v4-doc-rebuild-fail '+e); }
   window.onerror=function(m,s,l,c,e){ R('jserror', String(m)+' @ '+l+':'+c); return false; };
-  R('log','inject v4 start');
+  window.onunhandledrejection=function(e){ R('jserror','promise-reject '+e.reason); };
+  // 探测器 1：fetch 能否拿到 gt4.js
+  try {
+    fetch('$_v4JsUri', {mode:'cors'}).then(function(r){ R('log','v4-fetch-gt4-status-'+r.status); return r.text(); })
+      .then(function(t){ R('log','v4-fetch-gt4-len-'+t.length); })
+      .catch(function(e){ R('error','v4-fetch-gt4-fail-'+e); });
+  } catch(e){ R('error','v4-fetch-throw '+e); }
+  // 探测器 2：用 script 标签加载 gt4.js
   var s=document.createElement('script');
   s.charset='UTF-8';
   s.src='$_v4JsUri';
   s.onload=function(){
-    R('log','gt4.js loaded');
-    if(typeof initGeetest4!=='function'){ var el=document.getElementById('E'); if(el)el.textContent='验证码脚本加载失败'; R('jserror','initGeetest4 missing'); return; }
-    initGeetest4({captchaId:'${widget.gt}',product:'bind',protocol:'https://',language:'zho',hideBar:[]}, function(c){
-      c.appendTo('#cap');
-      c.onSuccess(function(){ try{ R('success', c.getValidate()); }catch(e){ R('error', String(e)); } });
-      c.onError(function(e){ R('error', e); });
-      c.onClose(function(){ R('close', {}); });
-      c.showCaptcha();
-    });
+    R('log','v4-script-onload, typeof-initGeetest4='+(typeof initGeetest4));
+    if(typeof initGeetest4!=='function'){ var el=document.getElementById('E'); if(el)el.textContent='验证码脚本加载失败(init missing)'; R('jserror','initGeetest4 missing after load'); return; }
+    R('log','v4-initGeetest4-calling, captchaId=${widget.gt}');
+    try {
+      initGeetest4({captchaId:'${widget.gt}',product:'bind',protocol:'https://',language:'zho',hideBar:[]}, function(c){
+        R('log','v4-initGeetest4-callback');
+        try { c.appendTo('#cap'); R('log','v4-appended'); } catch(e){ R('error','v4-append-fail '+e); }
+        c.onSuccess(function(){ try{ R('success', c.getValidate()); }catch(e){ R('error','v4-getValidate-fail '+e); } });
+        c.onError(function(e){ R('error','v4-geetest-error '+JSON.stringify(e||{})); });
+        c.onClose(function(){ R('close', {}); });
+        c.onReady(function(){ R('log','v4-ready'); });
+        c.showCaptcha();
+        R('log','v4-showCaptcha-called');
+      });
+    } catch(e){ R('error','v4-initGeetest4-throw '+e); }
   };
-  s.onerror=function(){ var el=document.getElementById('E'); if(el)el.textContent='验证码脚本加载失败'; R('error','gt4 script load failed'); };
+  s.onerror=function(){ var el=document.getElementById('E'); if(el)el.textContent='验证码脚本加载失败'; R('error','v4-script-onerror'); };
   document.head.appendChild(s);
+  R('log','v4-script-appended');
 })();
 ''';
 
   String _injectV3() => '''
 (function(){
   function R(n,o){ try{ window.flutter_inappwebview.callHandler(n,o); }catch(e){} }
+  R('log','v3-inject-start, loc='+location.href+', charset='+document.characterSet);
   try{
     document.documentElement.innerHTML =
-      '<head><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;padding:0;background:#fff}#E{color:red;text-align:center;padding:16px}</style></head>'
+      '<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;padding:0;background:#fff}#E{color:red;text-align:center;padding:16px}</style></head>'
       + '<body><div id="E"></div></body>';
-  }catch(e){}
-  R('log','inject v3 start');
+  }catch(e){ R('error','v3-doc-rebuild-fail '+e); }
+  window.onerror=function(m,s,l,c,e){ R('jserror', String(m)+' @ '+l+':'+c); return false; };
   var ts = Date.now();
   window['geetest_'+ts] = function(d){
-    if(!d||d.status!='success'){ R('error', JSON.stringify(d||{})); return; }
+    R('log','v3-jsonp-callback status='+(d&&d.status));
+    if(!d||d.status!='success'){ R('error','v3-jsonp-bad '+JSON.stringify(d||{})); return; }
     var cfg = Object.assign({gt:'${widget.gt}',challenge:'${widget.challenge}',offline:false,new_captcha:true,product:'bind',width:'100%',https:true,protocol:'https://'}, d.data||{});
+    R('log','v3-Geetest-calling');
     var obj = Geetest(cfg);
     obj.onSuccess(function(){ R('success', obj.getValidate()); });
-    obj.onError(function(o){ R('error', o); });
+    obj.onError(function(o){ R('error','v3-geetest-error '+JSON.stringify(o||{})); });
     obj.onClose(function(o){ R('close', o); });
-    obj.onReady(function(){ obj.verify(); });
+    obj.onReady(function(){ R('log','v3-ready'); obj.verify(); });
   };
   var s1=document.createElement('script'); s1.charset='UTF-8';
   s1.src='$_v3JsUri';
   s1.onload=function(){
-    R('log','v3 fullpage loaded');
+    R('log','v3-fullpage-onload');
     var s2=document.createElement('script'); s2.charset='UTF-8';
     s2.src='$_v3ConfigUri?gt=${widget.gt}&callback=geetest_'+ts;
-    s2.onerror=function(){ var el=document.getElementById('E'); if(el)el.textContent='验证码脚本加载失败'; };
+    s2.onload=function(){ R('log','v3-config-onload'); };
+    s2.onerror=function(){ var el=document.getElementById('E'); if(el)el.textContent='验证码脚本加载失败'; R('error','v3-config-onerror'); };
     document.head.appendChild(s2);
+    R('log','v3-config-appended');
   };
-  s1.onerror=function(){ var el=document.getElementById('E'); if(el)el.textContent='验证码脚本加载失败'; R('error','v3 script load failed'); };
+  s1.onerror=function(){ var el=document.getElementById('E'); if(el)el.textContent='验证码脚本加载失败'; R('error','v3-script-onerror'); };
   document.head.appendChild(s1);
+  R('log','v3-script-appended');
 })();
 ''';
 
-  // ---------- Linux 用的静态 HTML（LinuxWebview 走 initialHtml） ----------
+  // ---------- Linux 用的静态 HTML ----------
 
   static String _htmlV4(String gt) =>
-      '<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">'
+      '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
       '<style>html,body{margin:0;padding:0;background:#fff}#cap{width:100%;min-height:320px;display:flex;align-items:center;justify-content:center}#E{color:#e63946;text-align:center;padding:16px}</style>'
       '</head><body><div id="cap"></div><div id="E"></div><script>'
       'R=(n,o)=>window.PiliPlus.postMessage(n+":"+JSON.stringify(o));'
@@ -134,7 +157,7 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
 
   static String _htmlV3(String gt, String challenge) {
     final ts = DateTime.now().millisecondsSinceEpoch;
-    return '<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width"></head>'
+    return '<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"></head>'
         '<style>#E{color:red;text-align:center;padding:16px}</style>'
         '<body><div id="E"></div><script>'
         'R=(n,o)=>window.PiliPlus.postMessage(n+":"+JSON.stringify(o));'
@@ -149,17 +172,19 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
         '<script src="$_v3ConfigUri?gt=$gt&callback=geetest_$ts" onerror="E()"></script>'
         '</body></html>';
   }
+
   @override
   Widget build(BuildContext context) {
-    loginLog('geetest.open', <String, dynamic>{
+    loginLog('gt.build', <String, dynamic>{
       'gt': widget.gt,
       'challenge': maskValue(widget.challenge),
       'isV4': widget.isV4,
     });
 
     if (Platform.isLinux) {
-      final html =
-          widget.isV4 ? _htmlV4(widget.gt) : _htmlV3(widget.gt, widget.challenge);
+      final html = widget.isV4
+          ? _htmlV4(widget.gt)
+          : _htmlV3(widget.gt, widget.challenge);
       return AlertDialog(
         title: const Text('验证码'),
         content: SizedBox(
@@ -175,17 +200,17 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
                 final dataStr = msgStr.substring("success:".length);
                 try {
                   final data = jsonDecode(dataStr);
-                  loginLog('geetest.success', data);
+                  loginLog('gt.success', data);
                   Get.back(result: data);
                 } catch (e) {
-                  loginLog('geetest.decodeError', '$e / $dataStr');
+                  loginLog('gt.decodeError', '$e / $dataStr');
                 }
               } else if (msgStr.startsWith("error:")) {
-                loginLog('geetest.error', msgStr);
+                loginLog('gt.error', msgStr);
               } else if (msgStr.startsWith("jserror:")) {
-                loginLog('geetest.jsError', msgStr);
+                loginLog('gt.jsError', msgStr);
               } else if (msgStr.startsWith("log:")) {
-                loginLog('geetest.js', msgStr);
+                loginLog('gt.js', msgStr);
               } else if (msgStr.startsWith('close:')) {
                 Get.back();
               }
@@ -199,12 +224,10 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
       children: [
         InAppWebView(
           webViewEnvironment: webViewEnvironment,
-          // 用真实 UTF-8 页面作为载体，避免 loadHTMLString 的 UTF-16 子资源 bug
           initialUrlRequest: URLRequest(
             url: WebUri('https://passport.bilibili.com/robots.txt'),
           ),
           initialSettings: InAppWebViewSettings(
-            clearCache: true,
             javaScriptEnabled: true,
             useHybridComposition: true,
             useShouldOverrideUrlLoading: true,
@@ -216,77 +239,92 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
             allowContentAccess: false,
             useOnDownloadStart: false,
             geolocationEnabled: false,
-            thirdPartyCookiesEnabled: false,
+            thirdPartyCookiesEnabled: true,
+            sharedCookiesEnabled: true,
             saveFormData: false,
             safeBrowsingEnabled: false,
             isFraudulentWebsiteWarningEnabled: false,
             domStorageEnabled: true,
-            databaseEnabled: false,
-            cacheEnabled: false,
-            cacheMode: .LOAD_NO_CACHE,
+            databaseEnabled: true,
+            cacheEnabled: true,
             horizontalScrollBarEnabled: false,
             verticalScrollBarEnabled: false,
             overScrollMode: .NEVER,
             pageZoom: 1,
           ),
-          onLoadStart: (ctr, url) {
-            loginLog('geetest.loadStart', url?.toString() ?? '');
-          },
-          onLoadStop: (ctr, url) async {
-            final u = url?.toString() ?? '';
-            loginLog('geetest.loadStop', u);
-            if (_injected) return;
-            _injected = true;
-            final js = widget.isV4 ? _injectV4() : _injectV3();
-            try {
-              await ctr.evaluateJavascript(source: js);
-              loginLog('geetest.injected', widget.isV4 ? 'v4' : 'v3');
-            } catch (e) {
-              loginLog('geetest.injectFailed', '$e');
-            }
-          },
-          onConsoleMessage: (ctr, msg) {
-            loginLog('geetest.console', '${msg.messageLevel}: ${msg.message}');
-          },
-          onReceivedError: (ctr, req, err) {
-            loginLog('geetest.receivedError', <String, dynamic>{
-              'url': req.url.toString(),
-              'type': err.type.toString(),
-              'desc': err.description,
-            });
-          },
           onWebViewCreated: (ctr) {
-            loginLog('geetest.webViewCreated', 'ok');
+            loginLog('gt.webViewCreated', 'ok');
             ctr
               ..addJavaScriptHandler(
                 handlerName: 'success',
                 callback: (args) {
                   if (args.isNotEmpty) {
                     if (args[0] case Map<String, dynamic> data) {
-                      loginLog('geetest.success', data);
+                      loginLog('gt.success', data);
                       Get.back(result: data);
                       return;
                     }
                   }
-                  loginLog('geetest.invalidResult', args);
+                  loginLog('gt.invalidResult', args);
                 },
               )
               ..addJavaScriptHandler(
                 handlerName: 'error',
-                callback: (args) => loginLog('geetest.error', args),
+                callback: (args) => loginLog('gt.error', args),
               )
               ..addJavaScriptHandler(
                 handlerName: 'jserror',
-                callback: (args) => loginLog('geetest.jsError', args),
+                callback: (args) => loginLog('gt.jsError', args),
               )
               ..addJavaScriptHandler(
                 handlerName: 'log',
-                callback: (args) => loginLog('geetest.js', args),
+                callback: (args) => loginLog('gt.js', args),
               )
               ..addJavaScriptHandler(
                 handlerName: 'close',
                 callback: (args) => Get.back(),
               );
+          },
+          onLoadStart: (ctr, url) {
+            loginLog('gt.loadStart', url?.toString() ?? '');
+          },
+          onProgressChanged: (ctr, progress) {
+            loginLog('gt.progress', '$progress');
+          },
+          onLoadStop: (ctr, url) async {
+            final u = url?.toString() ?? '';
+            loginLog('gt.loadStop', u);
+            if (_injected) return;
+            _injected = true;
+            final js = widget.isV4 ? _injectV4() : _injectV3();
+            try {
+              await ctr.evaluateJavascript(source: js);
+              loginLog('gt.injected', widget.isV4 ? 'v4' : 'v3');
+            } catch (e) {
+              loginLog('gt.injectFailed', '$e');
+            }
+          },
+          onReceivedError: (ctr, req, err) {
+            loginLog('gt.receivedError', <String, dynamic>{
+              'url': req.url.toString(),
+              'type': err.type.toString(),
+              'desc': err.description,
+            });
+          },
+          onReceivedHttpError: (ctr, req, resp) {
+            loginLog('gt.httpError', <String, dynamic>{
+              'url': req.url.toString(),
+              'status': resp.statusCode,
+            });
+          },
+          onConsoleMessage: (ctr, msg) {
+            loginLog('gt.console', '${msg.messageLevel}: ${msg.message}');
+          },
+          onUpdateVisitedHistory: (ctr, url, isReload) {
+            loginLog('gt.history', <String, dynamic>{
+              'url': url?.toString(),
+              'isReload': isReload,
+            });
           },
         ),
         Positioned(
