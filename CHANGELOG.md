@@ -5,6 +5,13 @@
 
 ## 2026-12-04
 
+### 2.2.1+5713
+- 修复：`initialData` 的 `baseUrl` 不改变文档 origin（实测 `location.host=about:blank`），导致极验 token 无效（-105）
+- 改为真实导航 `https://passport.bilibili.com/robots.txt`，并加 **origin 闸门**：`location.host` 确认后才注入极验
+- 5 秒未就绪自动回退加载 `https://passport.bilibili.com/`；12 秒仍不对打 `gt.originTimeout`
+- 加载遮罩（「正在加载验证码…」），等待期不再白屏
+- 注入幂等（同一文档重复注入直接返回），避免重复弹窗
+
 ### 2.2.1+5711
 - 极验结果改为「Dart 轮询 JS 全局变量」回传（`window.__piliGt` 的 `step/result/error`），不再依赖 `callHandler`/`console`（在 text/plain 载体上都会静默失效）
 - 载体改为本地 `initialData` + `baseUrl=https://passport.bilibili.com/`：秒开（不再有 4 秒空白），且 origin 正确（极验 token 有效）
