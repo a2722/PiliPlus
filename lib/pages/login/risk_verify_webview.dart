@@ -122,7 +122,7 @@ class _RiskVerifyWebviewState extends State<RiskVerifyWebview> {
           thirdPartyCookiesEnabled: true,
           sharedCookiesEnabled: true,
           mediaPlaybackRequiresUserGesture: false,
-          useShouldOverrideUrlLoading: true,
+          useShouldOverrideUrlLoading: false,
           cacheEnabled: true,
           userAgent: BrowserUa.mob,
         ),
