@@ -12,6 +12,7 @@
   依据：B 站 `passport-h5` 风控页源码（chunk `9448` / `1546`）。
 - v4 时不再发送 `gee_challenge/gee_seccode/gee_validate`（与 h5 一致）
 - 极验结果回传链路已验证：弹窗自动关闭 = `gt.success` 被 Dart 轮询拿到
+- 已发布 Release：https://github.com/a2722/PiliPlus/releases/tag/v2.2.1%2B5718
 
 ### 2.2.1+5716
 - **根因**：iOS 插件在 `useShouldOverrideUrlLoading=true` 且未注册 `shouldOverrideUrlLoading` 时，把 Dart 的 null 解析成 `WKNavigationActionPolicy.cancel`，**所有导航被取消**，文档永远停在 `about:blank`（origin=null → 极验 token 无效 / -105）
