@@ -5,7 +5,7 @@
 
 ## 2026-12-04
 
-### 2.2.1+5718
+### 2.2.1+5718 ✅ 2026-12-04 实机验证通过（极验 v4 → 短信 → 登录成功）
 - **关键修复**：`/x/safecenter/common/sms/send` 的 geetest4 字段必须带 `gee_` 前缀
   （`gee_lot_number` / `gee_captcha_output` / `gee_pass_token` / `gee_gen_time`）。
   之前发的是无前缀字段，被服务端忽略 → 一直 `-105 验证码错误`。
