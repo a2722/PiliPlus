@@ -58,7 +58,7 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
 
   String _injectV4() => '''
 (function(){
-  function R(n,o){ var s=false; try{ if(window.flutter_inappwebview&&window.flutter_inappwebview.callHandler){ window.flutter_inappwebview.callHandler(n,o); s=true; } }catch(e){} if(!s){ try{ console.log('GTMSG:'+n+':'+JSON.stringify(o)); }catch(_){} } }
+  function R(n,o){ try{ console.log('GTMSG:'+n+':'+JSON.stringify(o)); }catch(e){} }
   R('log','v4-inject-start, loc='+location.href+', charset='+document.characterSet);
   try{
     document.documentElement.innerHTML =
@@ -103,7 +103,7 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
 
   String _injectV3() => '''
 (function(){
-  function R(n,o){ var s=false; try{ if(window.flutter_inappwebview&&window.flutter_inappwebview.callHandler){ window.flutter_inappwebview.callHandler(n,o); s=true; } }catch(e){} if(!s){ try{ console.log('GTMSG:'+n+':'+JSON.stringify(o)); }catch(_){} } }
+  function R(n,o){ try{ console.log('GTMSG:'+n+':'+JSON.stringify(o)); }catch(e){} }
   R('log','v3-inject-start, loc='+location.href+', charset='+document.characterSet);
   try{
     document.documentElement.innerHTML =
