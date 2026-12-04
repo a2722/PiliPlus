@@ -15,9 +15,14 @@ import 'package:material_ui/material_ui.dart';
 /// 历史坑：
 /// - v4 的 gt4.js 含中文，iOS WKWebView 的 loadHTMLString 会被当 UTF-16，
 ///   子资源继承 UTF-16 导致脚本静默不加载（WebKit bug 137756）。
-/// - 因此 iOS 改用 loadRequest 加载真实 UTF-8 页面（robots.txt），
-///   再 evaluateJavascript 注入极验，保证 gt4.js 以 UTF-8 解析。
-/// - incognito:false，否则 loadRequest 在 nonPersistent data store 下不发起请求。
+///   解决：初始 HTML 保持纯 ASCII，验证码脚本一律由 Dart 通过
+///   evaluateJavascript 注入（字符串走原生通道，不受文档编码影响）。
+/// - 极验 token 与页面 origin 绑定：origin 必须是 passport.bilibili.com，
+///   否则 pass_token 会被服务端判定无效（-105）。
+///   解决：initialData 带 baseUrl=https://passport.bilibili.com/，本地秒开。
+/// - text/plain 载体（robots.txt）上 callHandler 会静默失效、console 也会丢，
+///   因此结果不依赖任何 JS->Dart 回调，而是由 Dart 主动轮询
+///   window.__piliGt（step / result / error），保证拿得到全过程。
 class GeetestWebviewDialog extends StatefulWidget {
   const GeetestWebviewDialog(
     this.gt,
@@ -48,95 +53,117 @@ class GeetestWebviewDialog extends StatefulWidget {
 
 class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
   bool _injected = false;
+  bool _done = false;
+  bool _stateSeen = false;
+  bool _missingLogged = false;
+  int _probeNulls = 0;
+  String _lastStep = '';
+  Timer? _pollTimer;
 
   static const _v4JsUri = 'https://static.geetest.com/v4/gt4.js';
   static const _v3JsUri =
       'https://static.geetest.com/static/js/fullpage.0.0.0.js';
   static const _v3ConfigUri = 'https://api.geetest.com/gettype.php';
 
-  // ---------- 注入脚本（iOS：loadRequest 后 evaluateJavascript 执行） ----------
+  // 纯 ASCII 的本地载体页：秒开、无网络依赖，baseUrl 决定 origin。
+  static const String _carrierHtml =
+      '<!DOCTYPE html><html><head><meta charset="utf-8">'
+      '<meta name="viewport" content="width=device-width,initial-scale=1,'
+      'maximum-scale=1,user-scalable=no">'
+      '<style>html,body{margin:0;padding:0;background:#fff;'
+      'font-family:-apple-system,sans-serif}'
+      '#cap{width:100%;min-height:340px;display:flex;align-items:center;'
+      'justify-content:center}'
+      '#W{color:#999;font-size:13px;padding:24px;text-align:center}'
+      '#E{color:#e63946;font-size:14px;padding:12px;text-align:center}'
+      '</style></head><body><div id="W">loading captcha...</div>'
+      '<div id="cap"></div><div id="E"></div></body></html>';
+
+  static const String _probeJs = '''
+(function(){
+  try {
+    var s = window.__piliGt;
+    if (!s) return 'null';
+    return JSON.stringify(s);
+  } catch (e) { return 'null'; }
+})();
+''';
+
+  // ---------- 注入脚本（iOS：本地载体页建好后 evaluateJavascript 执行） ----------
 
   String _injectV4() => '''
 (function(){
-  function R(n,o){ try{ console.log('GTMSG:'+n+':'+JSON.stringify(o)); }catch(e){} }
-  R('log','v4-inject-start, loc='+location.href+', charset='+document.characterSet);
-  try{
-    document.documentElement.innerHTML =
-      '<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><style>html,body{margin:0;padding:0;background:#fff}#cap{width:100%;min-height:340px;display:flex;align-items:center;justify-content:center}#E{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;color:#e63946;font-size:14px;padding:16px;text-align:center}</style></head>'
-      + '<body><div id="cap"></div><div id="E"></div></body>';
-    R('log','v4-doc-rebuilt, charset='+document.characterSet+', head='+(document.head?'yes':'no'));
-  }catch(e){ R('error','v4-doc-rebuild-fail '+e); }
-  window.onerror=function(m,s,l,c,e){ R('jserror', String(m)+' @ '+l+':'+c); return false; };
-  window.onunhandledrejection=function(e){ R('jserror','promise-reject '+e.reason); };
-  // 探测器 1：fetch 能否拿到 gt4.js
-  try {
-    fetch('$_v4JsUri', {mode:'cors'}).then(function(r){ R('log','v4-fetch-gt4-status-'+r.status); return r.text(); })
-      .then(function(t){ R('log','v4-fetch-gt4-len-'+t.length); })
-      .catch(function(e){ R('error','v4-fetch-gt4-fail-'+e); });
-  } catch(e){ R('error','v4-fetch-throw '+e); }
-  // 探测器 2：用 script 标签加载 gt4.js
-  var s=document.createElement('script');
-  s.charset='UTF-8';
-  s.src='$_v4JsUri';
-  s.onload=function(){
-    R('log','v4-script-onload, typeof-initGeetest4='+(typeof initGeetest4));
-    if(typeof initGeetest4!=='function'){ var el=document.getElementById('E'); if(el)el.textContent='验证码脚本加载失败(init missing)'; R('jserror','initGeetest4 missing after load'); return; }
-    R('log','v4-initGeetest4-calling, captchaId=${widget.gt}');
+  var S = window.__piliGt = { step: 'inject-start', t: Date.now(), result: null, error: null };
+  function setStep(s){ S.step = s; S.t = Date.now(); }
+  function fail(m){ S.error = String(m); setStep('fail'); }
+  window.onerror = function(m, src, line, col){ fail('jserror ' + m + ' @' + line + ':' + col); return false; };
+  window.onunhandledrejection = function(e){ fail('reject ' + (e && e.reason)); };
+  if (location.host !== 'passport.bilibili.com') { fail('wrong-origin ' + location.href); return; }
+  var w = document.getElementById('W'); if (w) w.textContent = '';
+  setStep('inject-start ' + location.host + ' ' + document.characterSet);
+  var s = document.createElement('script');
+  s.charset = 'UTF-8';
+  s.src = '$_v4JsUri';
+  s.onload = function(){
+    setStep('script-onload typeof=' + (typeof initGeetest4));
+    if (typeof initGeetest4 !== 'function') { fail('initGeetest4 missing'); return; }
     try {
-      initGeetest4({captchaId:'${widget.gt}',product:'bind',protocol:'https://',language:'zho',hideBar:[]}, function(c){
-        R('log','v4-initGeetest4-callback');
-        try { c.appendTo('#cap'); R('log','v4-appended'); } catch(e){ R('error','v4-append-fail '+e); }
-        c.onSuccess(function(){ try{ R('success', c.getValidate()); }catch(e){ R('error','v4-getValidate-fail '+e); } });
-        c.onError(function(e){ R('error','v4-geetest-error '+JSON.stringify(e||{})); });
-        c.onClose(function(){ R('close', {}); });
-        c.onReady(function(){ R('log','v4-ready'); });
-        c.showCaptcha();
-        R('log','v4-showCaptcha-called');
+      initGeetest4({captchaId:'${widget.gt}', product:'bind', protocol:'https://', language:'zho', hideBar:[]}, function(c){
+        setStep('init-callback');
+        try { c.appendTo('#cap'); } catch(e){ fail('append ' + e); return; }
+        setStep('appended');
+        c.onSuccess(function(){
+          try { S.result = c.getValidate(); setStep('success'); } catch(e){ fail('getValidate ' + e); }
+        });
+        c.onError(function(e){ fail('gt-error ' + JSON.stringify(e || {})); });
+        c.onClose(function(){ S.closed = true; setStep('closed'); });
+        c.onReady(function(){ setStep('ready'); });
+        try { c.showCaptcha(); } catch(e){ fail('showCaptcha ' + e); }
+        setStep('showCaptcha-called');
       });
-    } catch(e){ R('error','v4-initGeetest4-throw '+e); }
+    } catch(e){ fail('init-throw ' + e); }
   };
-  s.onerror=function(){ var el=document.getElementById('E'); if(el)el.textContent='验证码脚本加载失败'; R('error','v4-script-onerror'); };
+  s.onerror = function(){ fail('script-onerror'); };
   document.head.appendChild(s);
-  R('log','v4-script-appended');
+  setStep('script-appended');
 })();
 ''';
 
   String _injectV3() => '''
 (function(){
-  function R(n,o){ try{ console.log('GTMSG:'+n+':'+JSON.stringify(o)); }catch(e){} }
-  R('log','v3-inject-start, loc='+location.href+', charset='+document.characterSet);
-  try{
-    document.documentElement.innerHTML =
-      '<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html,body{margin:0;padding:0;background:#fff}#E{color:red;text-align:center;padding:16px}</style></head>'
-      + '<body><div id="E"></div></body>';
-  }catch(e){ R('error','v3-doc-rebuild-fail '+e); }
-  window.onerror=function(m,s,l,c,e){ R('jserror', String(m)+' @ '+l+':'+c); return false; };
+  var S = window.__piliGt = { step: 'inject-start', t: Date.now(), result: null, error: null };
+  function setStep(s){ S.step = s; S.t = Date.now(); }
+  function fail(m){ S.error = String(m); setStep('fail'); }
+  window.onerror = function(m, src, line, col){ fail('jserror ' + m + ' @' + line + ':' + col); return false; };
+  if (location.host !== 'passport.bilibili.com') { fail('wrong-origin ' + location.href); return; }
+  var w = document.getElementById('W'); if (w) w.textContent = '';
+  setStep('inject-start ' + location.host);
   var ts = Date.now();
-  window['geetest_'+ts] = function(d){
-    R('log','v3-jsonp-callback status='+(d&&d.status));
-    if(!d||d.status!='success'){ R('error','v3-jsonp-bad '+JSON.stringify(d||{})); return; }
-    var cfg = Object.assign({gt:'${widget.gt}',challenge:'${widget.challenge}',offline:false,new_captcha:true,product:'bind',width:'100%',https:true,protocol:'https://'}, d.data||{});
-    R('log','v3-Geetest-calling');
-    var obj = Geetest(cfg);
-    obj.onSuccess(function(){ R('success', obj.getValidate()); });
-    obj.onError(function(o){ R('error','v3-geetest-error '+JSON.stringify(o||{})); });
-    obj.onClose(function(o){ R('close', o); });
-    obj.onReady(function(){ R('log','v3-ready'); obj.verify(); });
+  window['geetest_' + ts] = function(d){
+    setStep('config-jsonp ' + (d && d.status));
+    if (!d || d.status !== 'success') { fail('config-bad ' + JSON.stringify(d || {})); return; }
+    var cfg = Object.assign({gt:'${widget.gt}', challenge:'${widget.challenge}', offline:false, new_captcha:true, product:'bind', width:'100%', https:true, protocol:'https://'}, d.data || {});
+    try {
+      var obj = Geetest(cfg);
+      obj.onSuccess(function(){ S.result = obj.getValidate(); setStep('success'); });
+      obj.onError(function(o){ fail('gt-error ' + JSON.stringify(o || {})); });
+      obj.onClose(function(){ S.closed = true; setStep('closed'); });
+      obj.onReady(function(){ setStep('ready'); obj.verify(); });
+      setStep('geetest-created');
+    } catch(e){ fail('geetest-throw ' + e); }
   };
-  var s1=document.createElement('script'); s1.charset='UTF-8';
-  s1.src='$_v3JsUri';
-  s1.onload=function(){
-    R('log','v3-fullpage-onload');
-    var s2=document.createElement('script'); s2.charset='UTF-8';
-    s2.src='$_v3ConfigUri?gt=${widget.gt}&callback=geetest_'+ts;
-    s2.onload=function(){ R('log','v3-config-onload'); };
-    s2.onerror=function(){ var el=document.getElementById('E'); if(el)el.textContent='验证码脚本加载失败'; R('error','v3-config-onerror'); };
+  var s1 = document.createElement('script'); s1.charset = 'UTF-8'; s1.src = '$_v3JsUri';
+  s1.onload = function(){
+    setStep('fullpage-onload');
+    var s2 = document.createElement('script'); s2.charset = 'UTF-8';
+    s2.src = '$_v3ConfigUri?gt=${widget.gt}&callback=geetest_' + ts;
+    s2.onerror = function(){ fail('config-onerror'); };
     document.head.appendChild(s2);
-    R('log','v3-config-appended');
+    setStep('config-appended');
   };
-  s1.onerror=function(){ var el=document.getElementById('E'); if(el)el.textContent='验证码脚本加载失败'; R('error','v3-script-onerror'); };
+  s1.onerror = function(){ fail('script-onerror'); };
   document.head.appendChild(s1);
-  R('log','v3-script-appended');
+  setStep('script-appended');
 })();
 ''';
 
@@ -172,6 +199,88 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
         '<script src="$_v3JsUri" onload="G()" onerror="E()"></script>'
         '<script src="$_v3ConfigUri?gt=$gt&callback=geetest_$ts" onerror="E()"></script>'
         '</body></html>';
+  }
+
+  Future<void> _inject(InAppWebViewController ctr, String how, {bool force = false}) async {
+    if (_done) return;
+    if (_injected && !force) return;
+    _injected = true;
+    try {
+      await ctr.evaluateJavascript(
+        source: widget.isV4 ? _injectV4() : _injectV3(),
+      );
+      loginLog('gt.injected', '$how/${widget.isV4 ? 'v4' : 'v3'}');
+    } catch (e) {
+      loginLog('gt.injectFailed', '$how: $e');
+    }
+  }
+
+  void _startPolling(InAppWebViewController ctr) {
+    _pollTimer?.cancel();
+    _pollTimer = Timer.periodic(
+      const Duration(milliseconds: 400),
+      (_) => _probe(ctr),
+    );
+  }
+
+  Future<void> _probe(InAppWebViewController ctr) async {
+    if (_done || !mounted) return;
+    String? raw;
+    try {
+      final dynamic r = await ctr.evaluateJavascript(source: _probeJs);
+      if (r is String) raw = r;
+    } catch (_) {}
+    if (raw == null || raw.isEmpty || raw == 'null') {
+      _probeNulls++;
+      if (_injected && !_stateSeen && !_missingLogged && _probeNulls >= 6) {
+        _missingLogged = true;
+        loginLog(
+          'gt.stateMissing',
+          'injected but window.__piliGt is null (evaluateJavascript not effective)',
+        );
+      }
+      return;
+    }
+    dynamic state;
+    try {
+      state = jsonDecode(raw);
+    } catch (e) {
+      loginLog('gt.stateParseFail', '$e / $raw');
+      return;
+    }
+    if (state is! Map) return;
+    _stateSeen = true;
+    final String step = '${state['step']}';
+    if (step != _lastStep) {
+      _lastStep = step;
+      loginLog('gt.jsStep', <String, dynamic>{
+        'step': step,
+        'error': state['error'],
+        'hasResult': state['result'] != null,
+      });
+    }
+    final dynamic result = state['result'];
+    if (result is Map) {
+      final data = Map<String, dynamic>.from(result);
+      loginLog('gt.success', data);
+      _finish(data);
+    } else if (state['closed'] == true) {
+      _finish(null);
+    }
+  }
+
+  void _finish(Map<String, dynamic>? result) {
+    if (_done) return;
+    _done = true;
+    _pollTimer?.cancel();
+    if (!mounted) return;
+    Get.back(result: result);
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    super.dispose();
   }
 
   @override
@@ -225,8 +334,11 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
       children: [
         InAppWebView(
           webViewEnvironment: webViewEnvironment,
-          initialUrlRequest: URLRequest(
-            url: WebUri('https://passport.bilibili.com/robots.txt'),
+          initialData: InAppWebViewInitialData(
+            data: _carrierHtml,
+            mimeType: 'text/html',
+            encoding: 'utf-8',
+            baseUrl: WebUri('https://passport.bilibili.com/'),
           ),
           initialSettings: InAppWebViewSettings(
             javaScriptEnabled: true,
@@ -255,17 +367,14 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
           ),
           onWebViewCreated: (ctr) {
             loginLog('gt.webViewCreated', 'ok');
-            // 兜底：即使 loadStop 不触发（网络卡/首次启动慢），4 秒后也强制注入
-            Timer(const Duration(milliseconds: 4000), () async {
-              if (_injected) return;
-              _injected = true;
-              try {
-                await ctr.evaluateJavascript(
-                  source: widget.isV4 ? _injectV4() : _injectV3(),
-                );
-                loginLog('gt.injectedByTimer', widget.isV4 ? 'v4' : 'v3');
-              } catch (e) {
-                loginLog('gt.injectByTimerFailed', '$e');
+            _startPolling(ctr);
+            // 本地载体页通常立刻 onLoadStop；这里再兜底两次。
+            Timer(const Duration(milliseconds: 900), () {
+              _inject(ctr, 'timer900');
+            });
+            Timer(const Duration(milliseconds: 3000), () {
+              if (!_stateSeen && !_done) {
+                _inject(ctr, 'timer3000', force: true);
               }
             });
             ctr
@@ -275,7 +384,7 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
                   if (args.isNotEmpty) {
                     if (args[0] case Map<String, dynamic> data) {
                       loginLog('gt.success', data);
-                      Get.back(result: data);
+                      _finish(data);
                       return;
                     }
                   }
@@ -296,27 +405,15 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
               )
               ..addJavaScriptHandler(
                 handlerName: 'close',
-                callback: (args) => Get.back(),
+                callback: (args) => _finish(null),
               );
           },
           onLoadStart: (ctr, url) {
             loginLog('gt.loadStart', url?.toString() ?? '');
           },
-          onProgressChanged: (ctr, progress) {
-            loginLog('gt.progress', '$progress');
-          },
           onLoadStop: (ctr, url) async {
-            final u = url?.toString() ?? '';
-            loginLog('gt.loadStop', u);
-            if (_injected) return;
-            _injected = true;
-            final js = widget.isV4 ? _injectV4() : _injectV3();
-            try {
-              await ctr.evaluateJavascript(source: js);
-              loginLog('gt.injected', widget.isV4 ? 'v4' : 'v3');
-            } catch (e) {
-              loginLog('gt.injectFailed', '$e');
-            }
+            loginLog('gt.loadStop', url?.toString() ?? '');
+            await _inject(ctr, 'loadStop');
           },
           onReceivedError: (ctr, req, err) {
             loginLog('gt.receivedError', <String, dynamic>{
@@ -333,27 +430,9 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
           },
           onConsoleMessage: (ctr, msg) {
             final String m = msg.message;
-            loginLog('gt.console', '${msg.messageLevel}: $m');
+            loginLog('gt.console', m);
             if (m.startsWith('GTMSG:')) {
-              final String rest = m.substring('GTMSG:'.length);
-              final int idx = rest.indexOf(':');
-              if (idx > 0) {
-                final String name = rest.substring(0, idx);
-                final String payload = rest.substring(idx + 1);
-                loginLog('gt.consoleMsg', '$name => $payload');
-                if (name == 'success') {
-                  try {
-                    final dynamic data = jsonDecode(payload);
-                    if (data is Map<String, dynamic>) {
-                      Get.back(result: data);
-                    }
-                  } catch (e) {
-                    loginLog('gt.consoleSuccessParseFail', '$e');
-                  }
-                } else if (name == 'close') {
-                  Get.back();
-                }
-              }
+              loginLog('gt.consoleMsg', m.substring('GTMSG:'.length));
             }
           },
           onUpdateVisitedHistory: (ctr, url, isReload) {
@@ -368,7 +447,7 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
           top: 8,
           child: IconButton(
             icon: const Icon(Icons.close),
-            onPressed: Get.back,
+            onPressed: () => _finish(null),
             tooltip: '关闭',
           ),
         ),
