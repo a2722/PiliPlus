@@ -5,6 +5,14 @@
 
 ## 2026-12-04
 
+### 2.2.1+5718
+- **关键修复**：`/x/safecenter/common/sms/send` 的 geetest4 字段必须带 `gee_` 前缀
+  （`gee_lot_number` / `gee_captcha_output` / `gee_pass_token` / `gee_gen_time`）。
+  之前发的是无前缀字段，被服务端忽略 → 一直 `-105 验证码错误`。
+  依据：B 站 `passport-h5` 风控页源码（chunk `9448` / `1546`）。
+- v4 时不再发送 `gee_challenge/gee_seccode/gee_validate`（与 h5 一致）
+- 极验结果回传链路已验证：弹窗自动关闭 = `gt.success` 被 Dart 轮询拿到
+
 ### 2.2.1+5716
 - **根因**：iOS 插件在 `useShouldOverrideUrlLoading=true` 且未注册 `shouldOverrideUrlLoading` 时，把 Dart 的 null 解析成 `WKNavigationActionPolicy.cancel`，**所有导航被取消**，文档永远停在 `about:blank`（origin=null → 极验 token 无效 / -105）
 - 关闭 `useShouldOverrideUrlLoading`（极验弹窗 & 风控页 webview 都改），导航恢复
