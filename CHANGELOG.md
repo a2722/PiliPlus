@@ -5,6 +5,11 @@
 
 ## 2026-12-04
 
+### 2.2.1+5716
+- **根因**：iOS 插件在 `useShouldOverrideUrlLoading=true` 且未注册 `shouldOverrideUrlLoading` 时，把 Dart 的 null 解析成 `WKNavigationActionPolicy.cancel`，**所有导航被取消**，文档永远停在 `about:blank`（origin=null → 极验 token 无效 / -105）
+- 关闭 `useShouldOverrideUrlLoading`（极验弹窗 & 风控页 webview 都改），导航恢复
+- 配合 +5713 的 origin 闸门：真实加载 `passport.bilibili.com/robots.txt` 后再注入极验
+
 ### 2.2.1+5713
 - 修复：`initialData` 的 `baseUrl` 不改变文档 origin（实测 `location.host=about:blank`），导致极验 token 无效（-105）
 - 改为真实导航 `https://passport.bilibili.com/robots.txt`，并加 **origin 闸门**：`location.host` 确认后才注入极验
