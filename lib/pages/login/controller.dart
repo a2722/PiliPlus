@@ -13,7 +13,6 @@ import 'package:PiliPlus/models/login/model.dart';
 import 'package:PiliPlus/pages/login/geetest/geetest_webview_dialog.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
-import 'package:PiliPlus/utils/login_debug.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/theme_utils.dart';
 import 'package:dio/dio.dart';
@@ -132,15 +131,6 @@ class LoginPageController extends GetxController
     _isVerifyingCaptcha = true;
     var succeeded = false;
     final bool isV4 = recaptchaType == 'geetest4';
-    loginLog('captcha.start', <String, dynamic>{
-      'gt': geeGt,
-      'challenge': maskValue(geeChallenge),
-      'token': maskValue(captchaData.token),
-      'canRefreshRegistration': canRefreshRegistration,
-      'isIOS': Platform.isIOS,
-      'recaptchaType': recaptchaType,
-      'isV4': isV4,
-    });
     try {
       captchaData
         ..validate = null
@@ -168,16 +158,10 @@ class LoginPageController extends GetxController
         );
         if (isClosed) return;
         if (resolved == null) {
-          loginLog('captcha.resolveFailed', 'preCapture 未返回可用的极验配置');
-          await copyLoginLog();
           SmartDialog.showToast('验证码服务暂时不可用，请稍后重试或使用扫码登录');
           return;
         }
         session = resolved;
-        loginLog('captcha.resolved', <String, dynamic>{
-          'gt': resolved.gt,
-          'challenge': maskValue(resolved.challenge),
-        });
       }
 
       final res = await GeetestWebviewDialog.geetest(
@@ -185,10 +169,7 @@ class LoginPageController extends GetxController
         session.challenge,
         isV4: isV4,
       );
-      loginLog('captcha.dialogResult', res == null ? 'null / closed' : res);
       if (res == null || isClosed) {
-        // 用户关闭验证弹窗（尤其空白页）时，把 webview 诊断日志带到剪贴板
-        await copyLoginLog();
         return;
       }
       if (isV4) {
@@ -205,7 +186,6 @@ class LoginPageController extends GetxController
             passToken.isEmpty ||
             genTime is! String ||
             genTime.isEmpty) {
-          loginLog('captcha.invalid', res);
           SmartDialog.showToast('验证结果不完整，请重试');
           return;
         }
@@ -221,13 +201,6 @@ class LoginPageController extends GetxController
             challenge: session.challenge,
             gt: session.gt,
           );
-        loginLog('captcha.ok', <String, dynamic>{
-          'type': 'geetest4',
-          'lotNumber': lotNumber,
-          'captchaOutput': captchaOutput,
-          'passToken': maskValue(passToken),
-          'genTime': genTime,
-        });
       } else {
         // 极验 v3：{geetest_challenge, geetest_validate, geetest_seccode}
         final v3Challenge = res['geetest_challenge'];
@@ -237,7 +210,6 @@ class LoginPageController extends GetxController
             v3Validate.isEmpty ||
             v3Seccode is! String ||
             v3Seccode.isEmpty) {
-          loginLog('captcha.invalid', res);
           SmartDialog.showToast('验证结果不完整，请重试');
           return;
         }
@@ -255,18 +227,10 @@ class LoginPageController extends GetxController
                 : session.challenge,
             gt: session.gt,
           );
-        loginLog('captcha.ok', <String, dynamic>{
-          'type': 'geetest',
-          'validate': v3Validate,
-          'seccode': maskValue(v3Seccode),
-          'challenge': v3Challenge,
-        });
       }
       succeeded = true;
       SmartDialog.showToast('验证成功');
     } catch (e, s) {
-      loginLog('captcha.exception', '$e\n$s');
-      await copyLoginLog();
       if (!isClosed) {
         SmartDialog.showToast('加载验证码失败，请稍后重试或使用扫码登录');
       }
@@ -334,12 +298,6 @@ class LoginPageController extends GetxController
     }
   }
 
-  /// 手动把本次会话的登录诊断日志复制到剪贴板（长按"使用账号密码登录"触发）。
-  Future<void> copyLoginLogToClipboard() async {
-    final bool ok = await copyLoginLog();
-    SmartDialog.showToast(ok ? '登录诊断日志已复制到剪贴板' : '复制失败，请重试');
-  }
-
   /// 风控 WebView 验证完成后，用 passport 域拿到的 cookie 直接建立账号。
   Future<void> _saveCookieAccount(Map<String, String> cookies) async {
     try {
@@ -353,7 +311,6 @@ class LoginPageController extends GetxController
       SmartDialog.showToast('登录成功');
       Get.back();
     } catch (e, s) {
-      loginLog('loginByPassword.riskVerify.saveFailed', '$e\n$s');
       SmartDialog.showToast('登录失败: $e');
     }
   }
@@ -367,21 +324,8 @@ class LoginPageController extends GetxController
       return;
     }
     // if ((passwordFormKey.currentState as FormState).validate()) {
-    loginLog('loginByPassword.start', <String, dynamic>{
-      'user': maskValue(username),
-      'pwdLen': password.length,
-      'geeChallenge': captchaData.geetest?.challenge,
-      'geeValidate': captchaData.validate,
-      'geeSeccode': captchaData.seccode,
-      'recaptchaToken': maskValue(captchaData.token),
-      'lotNumber': captchaData.lotNumber,
-      'captchaOutput': captchaData.captchaOutput,
-      'passToken': maskValue(captchaData.passToken),
-      'genTime': captchaData.genTime,
-    });
     final webKeyRes = await LoginHttp.getWebKey();
     if (!webKeyRes['status']) {
-      loginLog('loginByPassword.webKeyFailed', webKeyRes);
       SmartDialog.showToast(webKeyRes['msg']);
       return;
     }
@@ -401,11 +345,9 @@ class LoginPageController extends GetxController
       passToken: captchaData.passToken,
       genTime: captchaData.genTime,
     );
-    loginLog('loginByPassword.result', res);
     if (res['status']) {
       final data = res['data'];
       if (data == null) {
-        loginLog('loginByPassword.emptyData', res['msg']);
         SmartDialog.showToast('登录异常，接口未返回数据：${res["msg"]}');
         return;
       }
@@ -425,14 +367,6 @@ class LoginPageController extends GetxController
         final String source =
             riskUri.queryParameters['source'] ?? 'main_web';
         final String goUrl = riskUri.queryParameters['gourl'] ?? '';
-        loginLog('loginByPassword.secLogin.required', <String, dynamic>{
-          'message': data['message'],
-          'url': riskUrl,
-          'tmpToken': maskValue(tmpToken),
-          'scene': scene,
-          'source': source,
-        });
-        await copyLoginLog();
         if (tmpToken == null || tmpToken.isEmpty) {
           SmartDialog.showToast('风控验证参数缺失，请尝试扫码或 Cookie 登录');
           return;
@@ -511,7 +445,6 @@ class LoginPageController extends GetxController
                     captchaKey = directRes['data']['captcha_key'];
                     return;
                   }
-                  loginLog('sendSmsCode.directFailed', directRes);
                   final preCaptureRes = await LoginHttp.preCapture();
                   if (!preCaptureRes['status'] ||
                       preCaptureRes['data'] == null) {
@@ -535,18 +468,6 @@ class LoginPageController extends GetxController
                     geeGt,
                     geeChallenge,
                     () async {
-                      loginLog(
-                        'secLogin.sendSms.start',
-                        <String, dynamic>{
-                          'smsType': scene,
-                          'geeChallenge': captchaData.geetest?.challenge,
-                          'lotNumber': captchaData.lotNumber,
-                          'captchaOutput': captchaData.captchaOutput,
-                          'passToken': maskValue(captchaData.passToken),
-                          'genTime': captchaData.genTime,
-                          'recaptchaToken': maskValue(captchaData.token),
-                        },
-                      );
                       final sendRes = await LoginHttp.safeCenterSmsCode(
                         smsType: scene,
                         tmpCode: tmpToken,
@@ -636,10 +557,6 @@ class LoginPageController extends GetxController
       }
       if (data['status'] == 2) {
         SmartDialog.showToast(data['message']);
-        loginLog('loginByPassword.riskVerify.safeCenter', <String, dynamic>{
-          'message': data['message'],
-          'url': data['url'],
-        });
         // return;
         //{"code":0,"message":"0","ttl":1,"data":{"status":2,"message":"本次登录环境存在风险, 需使用手机号进行验证或绑定","url":"https://passport.bilibili.com/h5-app/passport/risk/verify?tmp_token=9e785433940891dfa78f033fb7928181&request_id=e5a6d6480df04097870be56c6e60f7ef&source=risk","token_info":null,"cookie_info":null,"sso":null,"is_new":false,"is_tourist":false}}
         String url = data['url']!;
@@ -826,23 +743,12 @@ class LoginPageController extends GetxController
         return;
       }
       if (data['token_info'] == null || data['cookie_info'] == null) {
-        loginLog('loginByPassword.noIdentity', <String, dynamic>{
-          'status': data['status'],
-          'message': data['message'],
-          'msg': res['msg'],
-          'data': data,
-        });
-        await copyLoginLog();
         SmartDialog.showToast(
           '登录异常，接口未返回身份信息，可能是因为账号风控，请尝试其它登录方式。\n'
-          '（诊断日志已复制到剪贴板，可直接粘贴反馈）\n${res["msg"]}，\n $data',
+          '${res["msg"]}，\n $data',
         );
         return;
       }
-      loginLog('loginByPassword.success', <String, dynamic>{
-        'hasTokenInfo': true,
-        'cookieCount': (data['cookie_info']['cookies'] as List).length,
-      });
       SmartDialog.showToast('正在保存身份信息');
       TextInput.finishAutofillContext();
       await setAccount(data['token_info'], data['cookie_info']['cookies']);
@@ -854,7 +760,6 @@ class LoginPageController extends GetxController
           // login success
           break;
         case -105:
-          loginLog('loginByPassword.captchaRequired', res);
           String captureUrl = res['data']['url'];
           Uri captureUri = Uri.parse(captureUrl);
           captchaData.token = captureUri.queryParameters['recaptcha_token']!;
@@ -869,7 +774,6 @@ class LoginPageController extends GetxController
           );
           break;
         default:
-          loginLog('loginByPassword.failed', res);
           SmartDialog.showToast(res['msg']);
           // login failed
           break;
@@ -899,7 +803,6 @@ class LoginPageController extends GetxController
     }
     final webKeyRes = await LoginHttp.getWebKey();
     if (!webKeyRes['status']) {
-      loginLog('loginBySmsCode.webKeyFailed', webKeyRes);
       SmartDialog.showToast(webKeyRes['msg']);
       return;
     }
@@ -911,7 +814,6 @@ class LoginPageController extends GetxController
       cid: selectedCountryCodeId.countryId,
       key: key,
     );
-    loginLog('loginBySmsCode.result', res);
     if (res['status']) {
       SmartDialog.showToast('登录成功');
       final data = res['data'];
