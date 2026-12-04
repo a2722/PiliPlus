@@ -58,7 +58,7 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
 
   String _injectV4() => '''
 (function(){
-  function R(n,o){ try{ window.flutter_inappwebview.callHandler(n,o); }catch(e){} }
+  function R(n,o){ var s=false; try{ if(window.flutter_inappwebview&&window.flutter_inappwebview.callHandler){ window.flutter_inappwebview.callHandler(n,o); s=true; } }catch(e){} if(!s){ try{ console.log('GTMSG:'+n+':'+JSON.stringify(o)); }catch(_){} } }
   R('log','v4-inject-start, loc='+location.href+', charset='+document.characterSet);
   try{
     document.documentElement.innerHTML =
@@ -103,7 +103,7 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
 
   String _injectV3() => '''
 (function(){
-  function R(n,o){ try{ window.flutter_inappwebview.callHandler(n,o); }catch(e){} }
+  function R(n,o){ var s=false; try{ if(window.flutter_inappwebview&&window.flutter_inappwebview.callHandler){ window.flutter_inappwebview.callHandler(n,o); s=true; } }catch(e){} if(!s){ try{ console.log('GTMSG:'+n+':'+JSON.stringify(o)); }catch(_){} } }
   R('log','v3-inject-start, loc='+location.href+', charset='+document.characterSet);
   try{
     document.documentElement.innerHTML =
@@ -226,7 +226,7 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
         InAppWebView(
           webViewEnvironment: webViewEnvironment,
           initialUrlRequest: URLRequest(
-            url: WebUri('https://passport.bilibili.com/robots.txt'),
+            url: WebUri('about:blank'),
           ),
           initialSettings: InAppWebViewSettings(
             javaScriptEnabled: true,
@@ -256,7 +256,7 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
           onWebViewCreated: (ctr) {
             loginLog('gt.webViewCreated', 'ok');
             // 兜底：即使 loadStop 不触发（网络卡/首次启动慢），4 秒后也强制注入
-            Timer(const Duration(milliseconds: 4000), () async {
+            Timer(const Duration(milliseconds: 1000), () async {
               if (_injected) return;
               _injected = true;
               try {
@@ -332,7 +332,29 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
             });
           },
           onConsoleMessage: (ctr, msg) {
-            loginLog('gt.console', '${msg.messageLevel}: ${msg.message}');
+            final String m = msg.message;
+            loginLog('gt.console', '${msg.messageLevel}: $m');
+            if (m.startsWith('GTMSG:')) {
+              final String rest = m.substring('GTMSG:'.length);
+              final int idx = rest.indexOf(':');
+              if (idx > 0) {
+                final String name = rest.substring(0, idx);
+                final String payload = rest.substring(idx + 1);
+                loginLog('gt.consoleMsg', '$name => $payload');
+                if (name == 'success') {
+                  try {
+                    final dynamic data = jsonDecode(payload);
+                    if (data is Map<String, dynamic>) {
+                      Get.back(result: data);
+                    }
+                  } catch (e) {
+                    loginLog('gt.consoleSuccessParseFail', '$e');
+                  }
+                } else if (name == 'close') {
+                  Get.back();
+                }
+              }
+            }
           },
           onUpdateVisitedHistory: (ctr, url, isReload) {
             loginLog('gt.history', <String, dynamic>{
