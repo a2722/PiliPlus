@@ -391,7 +391,10 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
           initialSettings: InAppWebViewSettings(
             javaScriptEnabled: true,
             useHybridComposition: true,
-            useShouldOverrideUrlLoading: true,
+            // iOS 坑：useShouldOverrideUrlLoading=true 且没注册 shouldOverrideUrlLoading
+            // 回调时，插件把 Dart 返回的 null 解析成 WKNavigationActionPolicy.cancel，
+            // 导致导航永远停在 about:blank（origin=null → 极验 token 无效）。
+            useShouldOverrideUrlLoading: false,
             userAgent: BrowserUa.mob,
             mixedContentMode: .MIXED_CONTENT_ALWAYS_ALLOW,
             incognito: false,
