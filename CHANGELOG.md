@@ -5,6 +5,13 @@
 
 ## 2026-12-04
 
+### 2.2.1+5711
+- 极验结果改为「Dart 轮询 JS 全局变量」回传（`window.__piliGt` 的 `step/result/error`），不再依赖 `callHandler`/`console`（在 text/plain 载体上都会静默失效）
+- 载体改为本地 `initialData` + `baseUrl=https://passport.bilibili.com/`：秒开（不再有 4 秒空白），且 origin 正确（极验 token 有效）
+- 新增 `gt.jsStep` 过程日志（script-onload / init-callback / appended / ready / success / fail），可定位卡点
+- `secLogin.sendSms.start` 打印实际提交的 v4 字段
+- 修复前两版「极验点选成功但 success 不回传」的根因：回传通道不可靠
+
 ### 2.2.1+5708
 - 极验回传改为纯 `console.log('GTMSG:...')`（不再依赖 `callHandler`；text/plain 页面上 `callHandler` 会静默失效）
 - 修复：极验点选成功但 success 无法回传、`safeCenterSmsCode` 不执行的问题
