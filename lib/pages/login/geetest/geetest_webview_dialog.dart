@@ -226,7 +226,7 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
         InAppWebView(
           webViewEnvironment: webViewEnvironment,
           initialUrlRequest: URLRequest(
-            url: WebUri('about:blank'),
+            url: WebUri('https://passport.bilibili.com/robots.txt'),
           ),
           initialSettings: InAppWebViewSettings(
             javaScriptEnabled: true,
@@ -256,7 +256,7 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
           onWebViewCreated: (ctr) {
             loginLog('gt.webViewCreated', 'ok');
             // 兜底：即使 loadStop 不触发（网络卡/首次启动慢），4 秒后也强制注入
-            Timer(const Duration(milliseconds: 1000), () async {
+            Timer(const Duration(milliseconds: 4000), () async {
               if (_injected) return;
               _injected = true;
               try {
