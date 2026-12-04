@@ -436,19 +436,26 @@ abstract final class LoginHttp {
     String? genTime,
     required String refererUrl,
   }) async {
+    // 对齐 B 站 passport-h5 风控页的真实协议：
+    //   v3 -> gee_challenge / gee_seccode / gee_validate
+    //   v4 -> gee_lot_number / gee_captcha_output / gee_pass_token / gee_gen_time
+    // 注意 v4 的字段带 `gee_` 前缀（无前缀会被服务端忽略，返回 -105）。
+    final bool isV4 = lotNumber != null && lotNumber.isNotEmpty;
     Map<String, String> data = {
       'disable_rcmd': '0',
       'sms_type': smsType ?? 'loginTelCheck',
       'tmp_code': tmpCode,
-      'gee_challenge': ?geeChallenge,
-      'gee_seccode': ?geeSeccode,
-      'gee_validate': ?geeValidate,
-      'recaptcha_token': ?recaptchaToken,
-      'lot_number': ?lotNumber,
-      'captcha_output': ?captchaOutput,
-      'pass_token': ?passToken,
-      'gen_time': ?genTime,
     };
+    if (!isV4) {
+      if (geeChallenge != null) data['gee_challenge'] = geeChallenge;
+      if (geeSeccode != null) data['gee_seccode'] = geeSeccode;
+      if (geeValidate != null) data['gee_validate'] = geeValidate;
+    }
+    if (recaptchaToken != null) data['recaptcha_token'] = recaptchaToken;
+    if (lotNumber != null) data['gee_lot_number'] = lotNumber;
+    if (captchaOutput != null) data['gee_captcha_output'] = captchaOutput;
+    if (passToken != null) data['gee_pass_token'] = passToken;
+    if (genTime != null) data['gee_gen_time'] = genTime;
     AppSign.appSign(data);
     _logReq('safeCenterSmsCode', Api.safeCenterSmsCode, data);
     final res = await Request().post(
