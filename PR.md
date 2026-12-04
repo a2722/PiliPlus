@@ -2,13 +2,14 @@
 
 ## 现状
 
-上游仓库限制了 PR 权限，compare 页面显示：
+上游仓库限制了**所有写操作**：
 
-> An owner of this repository has limited the ability to open a pull request to users that are collaborators on this repository.
+- compare 页：`An owner of this repository has limited the ability to open a pull request to users that are collaborators on this repository.`（没有 Create pull request 按钮）
+- issue 评论框：`An owner of this repository has limited the ability to comment to users that are collaborators on this repository.`（评论框被锁）
 
-所以没有 **Create pull request** 按钮，任何人都无法从 fork 直接开 PR（除非成为 collaborator）。
+这是 GitHub 的 **interaction limit（交互限制）**，属于临时设置，到期自动解除（常见 24 小时 / 3 天 / 7 天 / 1 个月）。11-20 还有普通用户成功开 issue 和 PR，说明是最近才开启的，**过几天再来试**。
 
-## 改用：在相关 issue 下评论（附改动 diff）
+## 解锁后再操作：在相关 issue 下评论（附改动 diff）
 
 评论位置（任选一个，建议主发 #3408，其余可复制同一段）：
 
