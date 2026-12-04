@@ -1,3 +1,4 @@
+import 'dart:async' show Timer;
 import 'dart:convert' show jsonDecode;
 import 'dart:io' show Platform;
 
@@ -254,6 +255,19 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
           ),
           onWebViewCreated: (ctr) {
             loginLog('gt.webViewCreated', 'ok');
+            // 兜底：即使 loadStop 不触发（网络卡/首次启动慢），4 秒后也强制注入
+            Timer(const Duration(milliseconds: 4000), () async {
+              if (_injected) return;
+              _injected = true;
+              try {
+                await ctr.evaluateJavascript(
+                  source: widget.isV4 ? _injectV4() : _injectV3(),
+                );
+                loginLog('gt.injectedByTimer', widget.isV4 ? 'v4' : 'v3');
+              } catch (e) {
+                loginLog('gt.injectByTimerFailed', '$e');
+              }
+            });
             ctr
               ..addJavaScriptHandler(
                 handlerName: 'success',
