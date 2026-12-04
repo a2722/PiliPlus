@@ -13,6 +13,7 @@ import 'package:PiliPlus/models/login/model.dart';
 import 'package:PiliPlus/pages/login/geetest/geetest_webview_dialog.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
+import 'package:PiliPlus/utils/login_debug.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/theme_utils.dart';
 import 'package:dio/dio.dart';
@@ -125,10 +126,21 @@ class LoginPageController extends GetxController
     String geeChallenge,
     VoidCallback onSuccess, {
     bool canRefreshRegistration = false,
+    String? recaptchaType,
   }) async {
     if (_isVerifyingCaptcha || isClosed) return;
     _isVerifyingCaptcha = true;
     var succeeded = false;
+    final bool isV4 = recaptchaType == 'geetest4';
+    loginLog('captcha.start', <String, dynamic>{
+      'gt': geeGt,
+      'challenge': maskValue(geeChallenge),
+      'token': maskValue(captchaData.token),
+      'canRefreshRegistration': canRefreshRegistration,
+      'isIOS': Platform.isIOS,
+      'recaptchaType': recaptchaType,
+      'isV4': isV4,
+    });
     try {
       captchaData
         ..validate = null
@@ -139,7 +151,9 @@ class LoginPageController extends GetxController
         challenge: geeChallenge,
         token: captchaData.token,
       );
-      if (Platform.isIOS && canRefreshRegistration) {
+      // v4 的 gt 不被 v3 的 gettype.php 识别，会误判 error_34，
+      // 因此只对 v3 做「配置失效则整套刷新」的兜底（#3484）。
+      if (Platform.isIOS && canRefreshRegistration && !isV4) {
         // Only SMS verification supports a new registration from preCapture.
         final resolved = await resolveLoginCaptcha(
           session,
@@ -154,37 +168,105 @@ class LoginPageController extends GetxController
         );
         if (isClosed) return;
         if (resolved == null) {
+          loginLog('captcha.resolveFailed', 'preCapture 未返回可用的极验配置');
+          await copyLoginLog();
           SmartDialog.showToast('验证码服务暂时不可用，请稍后重试或使用扫码登录');
           return;
         }
         session = resolved;
+        loginLog('captcha.resolved', <String, dynamic>{
+          'gt': resolved.gt,
+          'challenge': maskValue(resolved.challenge),
+        });
       }
 
       final res = await GeetestWebviewDialog.geetest(
         session.gt,
         session.challenge,
+        isV4: isV4,
       );
-      if (res == null || isClosed) return;
-      final validate = res['geetest_validate'];
-      final seccode = res['geetest_seccode'];
-      final challenge = res['geetest_challenge'];
-      if (validate is! String ||
-          validate.isEmpty ||
-          seccode is! String ||
-          seccode.isEmpty ||
-          challenge is! String ||
-          challenge.isEmpty) {
-        SmartDialog.showToast('验证结果不完整，请重试');
+      loginLog('captcha.dialogResult', res == null ? 'null / closed' : res);
+      if (res == null || isClosed) {
+        // 用户关闭验证弹窗（尤其空白页）时，把 webview 诊断日志带到剪贴板
+        await copyLoginLog();
         return;
       }
-      captchaData
-        ..token = session.token
-        ..validate = validate
-        ..seccode = seccode
-        ..geetest = GeetestData(challenge: challenge, gt: session.gt);
+      if (isV4) {
+        // 极验 v4：{lot_number, captcha_output, pass_token, gen_time}
+        final lotNumber = res['lot_number'];
+        final captchaOutput = res['captcha_output'];
+        final passToken = res['pass_token'];
+        final genTime = res['gen_time'];
+        if (lotNumber is! String ||
+            lotNumber.isEmpty ||
+            captchaOutput is! String ||
+            captchaOutput.isEmpty ||
+            passToken is! String ||
+            passToken.isEmpty ||
+            genTime is! String ||
+            genTime.isEmpty) {
+          loginLog('captcha.invalid', res);
+          SmartDialog.showToast('验证结果不完整，请重试');
+          return;
+        }
+        captchaData
+          ..validate = null
+          ..seccode = null
+          ..token = session.token
+          ..lotNumber = lotNumber
+          ..captchaOutput = captchaOutput
+          ..passToken = passToken
+          ..genTime = genTime
+          ..geetest = GeetestData(
+            challenge: session.challenge,
+            gt: session.gt,
+          );
+        loginLog('captcha.ok', <String, dynamic>{
+          'type': 'geetest4',
+          'lotNumber': lotNumber,
+          'captchaOutput': captchaOutput,
+          'passToken': maskValue(passToken),
+          'genTime': genTime,
+        });
+      } else {
+        // 极验 v3：{geetest_challenge, geetest_validate, geetest_seccode}
+        final v3Challenge = res['geetest_challenge'];
+        final v3Validate = res['geetest_validate'];
+        final v3Seccode = res['geetest_seccode'];
+        if (v3Validate is! String ||
+            v3Validate.isEmpty ||
+            v3Seccode is! String ||
+            v3Seccode.isEmpty) {
+          loginLog('captcha.invalid', res);
+          SmartDialog.showToast('验证结果不完整，请重试');
+          return;
+        }
+        captchaData
+          ..lotNumber = null
+          ..captchaOutput = null
+          ..passToken = null
+          ..genTime = null
+          ..token = session.token
+          ..validate = v3Validate
+          ..seccode = v3Seccode
+          ..geetest = GeetestData(
+            challenge: v3Challenge is String && v3Challenge.isNotEmpty
+                ? v3Challenge
+                : session.challenge,
+            gt: session.gt,
+          );
+        loginLog('captcha.ok', <String, dynamic>{
+          'type': 'geetest',
+          'validate': v3Validate,
+          'seccode': maskValue(v3Seccode),
+          'challenge': v3Challenge,
+        });
+      }
       succeeded = true;
       SmartDialog.showToast('验证成功');
-    } catch (_) {
+    } catch (e, s) {
+      loginLog('captcha.exception', '$e\n$s');
+      await copyLoginLog();
       if (!isClosed) {
         SmartDialog.showToast('加载验证码失败，请稍后重试或使用扫码登录');
       }
@@ -252,6 +334,30 @@ class LoginPageController extends GetxController
     }
   }
 
+  /// 手动把本次会话的登录诊断日志复制到剪贴板（长按"使用账号密码登录"触发）。
+  Future<void> copyLoginLogToClipboard() async {
+    final bool ok = await copyLoginLog();
+    SmartDialog.showToast(ok ? '登录诊断日志已复制到剪贴板' : '复制失败，请重试');
+  }
+
+  /// 风控 WebView 验证完成后，用 passport 域拿到的 cookie 直接建立账号。
+  Future<void> _saveCookieAccount(Map<String, String> cookies) async {
+    try {
+      SmartDialog.showToast('正在保存身份信息');
+      await LoginAccount(
+        BiliCookieJar.fromJson(cookies),
+        null,
+        null,
+      ).onChange();
+      if (!Accounts.main.isLogin) await switchAccountDialog(Get.context!);
+      SmartDialog.showToast('登录成功');
+      Get.back();
+    } catch (e, s) {
+      loginLog('loginByPassword.riskVerify.saveFailed', '$e\n$s');
+      SmartDialog.showToast('登录失败: $e');
+    }
+  }
+
   // app端密码登录
   Future<void> loginByPassword() async {
     String username = usernameTextController.text;
@@ -261,8 +367,21 @@ class LoginPageController extends GetxController
       return;
     }
     // if ((passwordFormKey.currentState as FormState).validate()) {
+    loginLog('loginByPassword.start', <String, dynamic>{
+      'user': maskValue(username),
+      'pwdLen': password.length,
+      'geeChallenge': captchaData.geetest?.challenge,
+      'geeValidate': captchaData.validate,
+      'geeSeccode': captchaData.seccode,
+      'recaptchaToken': maskValue(captchaData.token),
+      'lotNumber': captchaData.lotNumber,
+      'captchaOutput': captchaData.captchaOutput,
+      'passToken': maskValue(captchaData.passToken),
+      'genTime': captchaData.genTime,
+    });
     final webKeyRes = await LoginHttp.getWebKey();
     if (!webKeyRes['status']) {
+      loginLog('loginByPassword.webKeyFailed', webKeyRes);
       SmartDialog.showToast(webKeyRes['msg']);
       return;
     }
@@ -277,15 +396,250 @@ class LoginPageController extends GetxController
       geeSeccode: captchaData.seccode,
       geeChallenge: captchaData.geetest?.challenge,
       recaptchaToken: captchaData.token,
+      lotNumber: captchaData.lotNumber,
+      captchaOutput: captchaData.captchaOutput,
+      passToken: captchaData.passToken,
+      genTime: captchaData.genTime,
     );
+    loginLog('loginByPassword.result', res);
     if (res['status']) {
       final data = res['data'];
       if (data == null) {
+        loginLog('loginByPassword.emptyData', res['msg']);
         SmartDialog.showToast('登录异常，接口未返回数据：${res["msg"]}');
+        return;
+      }
+      // 服务端风控二次验证（B 站 2026-11 起）：status=1 + scene=secLogin。
+      // 与 status=2 不同：这里走 /x/safecenter/sec/verify 验证短信，再用
+      // /x/passport-login/web/exchange_cookie 换登录 cookie（无需 request_id/source）。
+      if (data['status'] == 1) {
+        final String? riskUrl =
+            data['url'] is String ? (data['url'] as String) : null;
+        if (riskUrl == null || riskUrl.isEmpty) {
+          SmartDialog.showToast('风控验证地址为空，请尝试扫码或 Cookie 登录');
+          return;
+        }
+        final Uri riskUri = Uri.parse(riskUrl);
+        final String? tmpToken = riskUri.queryParameters['tmp_token'];
+        final String scene = riskUri.queryParameters['scene'] ?? 'secLogin';
+        final String source =
+            riskUri.queryParameters['source'] ?? 'main_web';
+        final String goUrl = riskUri.queryParameters['gourl'] ?? '';
+        loginLog('loginByPassword.secLogin.required', <String, dynamic>{
+          'message': data['message'],
+          'url': riskUrl,
+          'tmpToken': maskValue(tmpToken),
+          'scene': scene,
+          'source': source,
+        });
+        await copyLoginLog();
+        if (tmpToken == null || tmpToken.isEmpty) {
+          SmartDialog.showToast('风控验证参数缺失，请尝试扫码或 Cookie 登录');
+          return;
+        }
+        final safeCenterRes = await LoginHttp.safeCenterGetInfo(
+          tmpCode: tmpToken,
+        );
+        if (!safeCenterRes['status']) {
+          SmartDialog.showToast(
+            "获取安全验证信息失败，请尝试其它登录方式\n"
+            "(${safeCenterRes['code']}) ${safeCenterRes['msg']}",
+          );
+          return;
+        }
+        final dynamic accountInfo = safeCenterRes['data']['account_info'];
+        if (accountInfo['tel_verify'] != true) {
+          SmartDialog.showToast('当前账号未支持手机号验证，请尝试其它登录方式');
+          return;
+        }
+        final String hindTel = "${accountInfo['hide_tel'] ?? '未能获取手机号'}";
+
+        final TextEditingController textFieldController =
+            TextEditingController();
+        String captchaKey = '';
+        showDialog(
+          context: Get.context!,
+          builder: (context) => AlertDialog(
+            titlePadding: const EdgeInsets.only(
+              left: 16,
+              top: 18,
+              right: 16,
+              bottom: 12,
+            ),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+            actionsPadding: const EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: 12,
+            ),
+            title: const Text("本次登录需要验证您的手机号", textAlign: TextAlign.center),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(hindTel, style: const TextStyle(fontSize: 18)),
+                TextField(
+                  style: const TextStyle(fontSize: 15),
+                  controller: textFieldController,
+                  textAlign: TextAlign.center,
+                  decoration: InputDecoration(
+                    hintText: "请输入短信验证码",
+                    hintStyle: const TextStyle(fontSize: 15),
+                    suffixIcon: iconButton(
+                      icon: const Icon(Icons.clear),
+                      size: 32,
+                      onPressed: textFieldController.clear,
+                    ),
+                    suffixIconConstraints: const BoxConstraints(
+                      maxHeight: 32,
+                      maxWidth: 32,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            actions: <Widget>[
+              TextButton(
+                child: const Text("发送验证码"),
+                onPressed: () async {
+                  // 设备/账号被信任时，风控短信可能不需要极验：先直接发一次
+                  final directRes = await LoginHttp.safeCenterSmsCode(
+                    smsType: scene,
+                    tmpCode: tmpToken,
+                    refererUrl: riskUrl,
+                  );
+                  if (directRes['status']) {
+                    SmartDialog.showToast("短信验证码已发送，请查收");
+                    captchaKey = directRes['data']['captcha_key'];
+                    return;
+                  }
+                  loginLog('sendSmsCode.directFailed', directRes);
+                  final preCaptureRes = await LoginHttp.preCapture();
+                  if (!preCaptureRes['status'] ||
+                      preCaptureRes['data'] == null) {
+                    SmartDialog.showToast(
+                      "获取验证码失败，请尝试其它登录方式\n"
+                      "(${preCaptureRes['code']}) ${preCaptureRes['msg']}",
+                    );
+                    return;
+                  }
+                  final String geeGt = preCaptureRes['data']['gee_gt'];
+                  final String geeChallenge =
+                      preCaptureRes['data']['gee_challenge'];
+                  final String? recaptchaType =
+                      preCaptureRes['data']['recaptcha_type'];
+                  captchaData.token = preCaptureRes['data']['recaptcha_token'];
+                  if (!isGeeArgumentValid(geeGt, geeChallenge)) {
+                    SmartDialog.showToast("获取极验参数为空，请尝试其它登录方式");
+                    return;
+                  }
+                  getCaptcha(
+                    geeGt,
+                    geeChallenge,
+                    () async {
+                      loginLog(
+                        'secLogin.sendSms.start',
+                        <String, dynamic>{
+                          'smsType': scene,
+                          'geeChallenge': captchaData.geetest?.challenge,
+                          'lotNumber': captchaData.lotNumber,
+                          'captchaOutput': captchaData.captchaOutput,
+                          'passToken': maskValue(captchaData.passToken),
+                          'genTime': captchaData.genTime,
+                          'recaptchaToken': maskValue(captchaData.token),
+                        },
+                      );
+                      final sendRes = await LoginHttp.safeCenterSmsCode(
+                        smsType: scene,
+                        tmpCode: tmpToken,
+                        geeChallenge: captchaData.geetest?.challenge,
+                        geeSeccode: captchaData.seccode,
+                        geeValidate: captchaData.validate,
+                        recaptchaToken: captchaData.token,
+                        lotNumber: captchaData.lotNumber,
+                        captchaOutput: captchaData.captchaOutput,
+                        passToken: captchaData.passToken,
+                        genTime: captchaData.genTime,
+                        refererUrl: riskUrl,
+                      );
+                      if (!sendRes['status']) {
+                        SmartDialog.showToast(
+                          "发送短信验证码失败，请尝试其它登录方式\n"
+                          "(${sendRes['code']}) ${sendRes['msg']}",
+                        );
+                        return;
+                      }
+                      SmartDialog.showToast("短信验证码已发送，请查收");
+                      captchaKey = sendRes['data']['captcha_key'];
+                    },
+                    canRefreshRegistration: true,
+                    recaptchaType: recaptchaType,
+                  );
+                },
+              ),
+              TextButton(
+                onPressed: Get.back,
+                child: Text(
+                  "取消",
+                  style: TextStyle(
+                    color: ThemeUtils.theme.colorScheme.outline,
+                  ),
+                ),
+              ),
+              TextButton(
+                onPressed: () async {
+                  final String? code = textFieldController.text;
+                  if (code == null || code.isEmpty) {
+                    SmartDialog.showToast("请输入短信验证码");
+                    return;
+                  }
+                  final verifyRes = await LoginHttp.safeCenterSecVerify(
+                    verifyType: 'sms',
+                    tmpCode: tmpToken,
+                    captchaKey: captchaKey,
+                    code: code,
+                  );
+                  if (!verifyRes['status']) {
+                    SmartDialog.showToast(
+                      "验证短信验证码失败，请尝试其它登录方式\n"
+                      "(${verifyRes['code']}) ${verifyRes['msg']}",
+                    );
+                    return;
+                  }
+                  final dynamic verifyCode = verifyRes['data']?['code'];
+                  if (verifyCode == null) {
+                    SmartDialog.showToast('验证未返回登录凭证，请尝试其它登录方式');
+                    return;
+                  }
+                  SmartDialog.showToast("验证成功，正在登录");
+                  final cookieRes = await LoginHttp.webExchangeCookie(
+                    source: source,
+                    code: '$verifyCode',
+                    goUrl: goUrl,
+                  );
+                  if (cookieRes['status'] != true) {
+                    SmartDialog.showToast(
+                      "换取登录凭证失败，请尝试扫码或 Cookie 登录\n"
+                      "${cookieRes['msg'] ?? ''}",
+                    );
+                    return;
+                  }
+                  Get.back();
+                  await _saveCookieAccount(
+                    Map<String, String>.from(cookieRes['cookies'] as Map),
+                  );
+                },
+                child: const Text("确认"),
+              ),
+            ],
+          ),
+        ).whenComplete(textFieldController.dispose);
         return;
       }
       if (data['status'] == 2) {
         SmartDialog.showToast(data['message']);
+        loginLog('loginByPassword.riskVerify.safeCenter', <String, dynamic>{
+          'message': data['message'],
+          'url': data['url'],
+        });
         // return;
         //{"code":0,"message":"0","ttl":1,"data":{"status":2,"message":"本次登录环境存在风险, 需使用手机号进行验证或绑定","url":"https://passport.bilibili.com/h5-app/passport/risk/verify?tmp_token=9e785433940891dfa78f033fb7928181&request_id=e5a6d6480df04097870be56c6e60f7ef&source=risk","token_info":null,"cookie_info":null,"sso":null,"is_new":false,"is_tourist":false}}
         String url = data['url']!;
@@ -382,6 +736,10 @@ class LoginPageController extends GetxController
                             geeSeccode: captchaData.seccode,
                             geeValidate: captchaData.validate,
                             recaptchaToken: captchaData.token,
+                            lotNumber: captchaData.lotNumber,
+                            captchaOutput: captchaData.captchaOutput,
+                            passToken: captchaData.passToken,
+                            genTime: captchaData.genTime,
                             refererUrl: url,
                           );
                       if (!safeCenterSendSmsCodeRes['status']) {
@@ -396,6 +754,7 @@ class LoginPageController extends GetxController
                           safeCenterSendSmsCodeRes['data']['captcha_key'];
                     },
                     canRefreshRegistration: true,
+                    recaptchaType: preCaptureRes['data']['recaptcha_type'],
                   );
                 },
               ),
@@ -467,11 +826,23 @@ class LoginPageController extends GetxController
         return;
       }
       if (data['token_info'] == null || data['cookie_info'] == null) {
+        loginLog('loginByPassword.noIdentity', <String, dynamic>{
+          'status': data['status'],
+          'message': data['message'],
+          'msg': res['msg'],
+          'data': data,
+        });
+        await copyLoginLog();
         SmartDialog.showToast(
-          '登录异常，接口未返回身份信息，可能是因为账号风控，请尝试其它登录方式。\n${res["msg"]}，\n $data',
+          '登录异常，接口未返回身份信息，可能是因为账号风控，请尝试其它登录方式。\n'
+          '（诊断日志已复制到剪贴板，可直接粘贴反馈）\n${res["msg"]}，\n $data',
         );
         return;
       }
+      loginLog('loginByPassword.success', <String, dynamic>{
+        'hasTokenInfo': true,
+        'cookieCount': (data['cookie_info']['cookies'] as List).length,
+      });
       SmartDialog.showToast('正在保存身份信息');
       TextInput.finishAutofillContext();
       await setAccount(data['token_info'], data['cookie_info']['cookies']);
@@ -483,15 +854,22 @@ class LoginPageController extends GetxController
           // login success
           break;
         case -105:
+          loginLog('loginByPassword.captchaRequired', res);
           String captureUrl = res['data']['url'];
           Uri captureUri = Uri.parse(captureUrl);
           captchaData.token = captureUri.queryParameters['recaptcha_token']!;
           String geeGt = captureUri.queryParameters['gee_gt']!;
           String geeChallenge = captureUri.queryParameters['gee_challenge']!;
 
-          getCaptcha(geeGt, geeChallenge, loginByPassword);
+          getCaptcha(
+            geeGt,
+            geeChallenge,
+            loginByPassword,
+            recaptchaType: captureUri.queryParameters['recaptcha_type'],
+          );
           break;
         default:
+          loginLog('loginByPassword.failed', res);
           SmartDialog.showToast(res['msg']);
           // login failed
           break;
@@ -521,6 +899,7 @@ class LoginPageController extends GetxController
     }
     final webKeyRes = await LoginHttp.getWebKey();
     if (!webKeyRes['status']) {
+      loginLog('loginBySmsCode.webKeyFailed', webKeyRes);
       SmartDialog.showToast(webKeyRes['msg']);
       return;
     }
@@ -532,6 +911,7 @@ class LoginPageController extends GetxController
       cid: selectedCountryCodeId.countryId,
       key: key,
     );
+    loginLog('loginBySmsCode.result', res);
     if (res['status']) {
       SmartDialog.showToast('登录成功');
       final data = res['data'];
@@ -598,6 +978,10 @@ class LoginPageController extends GetxController
       geeSeccode: captchaData.seccode,
       geeChallenge: captchaData.geetest?.challenge,
       recaptchaToken: captchaData.token,
+      lotNumber: captchaData.lotNumber,
+      captchaOutput: captchaData.captchaOutput,
+      passToken: captchaData.passToken,
+      genTime: captchaData.genTime,
     );
     if (res['status']) {
       SmartDialog.showToast('发送成功');
@@ -621,11 +1005,13 @@ class LoginPageController extends GetxController
           String? captureUrl = res['data']?['recaptcha_url'];
           String? geeGt;
           String? geeChallenge;
+          String? recaptchaType;
           if (captureUrl != null && captureUrl.isNotEmpty) {
             Uri captureUri = Uri.parse(captureUrl);
             captchaData.token = captureUri.queryParameters['recaptcha_token'];
             geeGt = captureUri.queryParameters['gee_gt'];
             geeChallenge = captureUri.queryParameters['gee_challenge'];
+            recaptchaType = captureUri.queryParameters['recaptcha_type'];
           }
 
           if (!isGeeArgumentValid(geeGt, geeChallenge)) {
@@ -644,6 +1030,7 @@ class LoginPageController extends GetxController
             }
             geeGt = preCaptureRes['data']['gee_gt'];
             geeChallenge = preCaptureRes['data']['gee_challenge'];
+            recaptchaType = preCaptureRes['data']['recaptcha_type'];
             captchaData.token = preCaptureRes['data']['recaptcha_token'];
           }
 
@@ -657,6 +1044,7 @@ class LoginPageController extends GetxController
             geeChallenge!,
             sendSmsCode,
             canRefreshRegistration: true,
+            recaptchaType: recaptchaType,
           );
           break;
         default:
