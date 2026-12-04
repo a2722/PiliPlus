@@ -535,6 +535,18 @@ class LoginPageController extends GetxController
                     geeGt,
                     geeChallenge,
                     () async {
+                      loginLog(
+                        'secLogin.sendSms.start',
+                        <String, dynamic>{
+                          'smsType': scene,
+                          'geeChallenge': captchaData.geetest?.challenge,
+                          'lotNumber': captchaData.lotNumber,
+                          'captchaOutput': captchaData.captchaOutput,
+                          'passToken': maskValue(captchaData.passToken),
+                          'genTime': captchaData.genTime,
+                          'recaptchaToken': maskValue(captchaData.token),
+                        },
+                      );
                       final sendRes = await LoginHttp.safeCenterSmsCode(
                         smsType: scene,
                         tmpCode: tmpToken,
