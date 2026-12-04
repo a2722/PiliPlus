@@ -5,7 +5,6 @@ import 'dart:io' show Platform;
 import 'package:PiliPlus/http/browser_ua.dart';
 import 'package:PiliPlus/main.dart';
 import 'package:PiliPlus/plugin/linux_webview.dart';
-import 'package:PiliPlus/utils/login_debug.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
@@ -212,9 +211,7 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
       await ctr.evaluateJavascript(
         source: widget.isV4 ? _injectV4() : _injectV3(),
       );
-      loginLog('gt.injected', '$how/${widget.isV4 ? 'v4' : 'v3'} (#$_injectAttempts)');
     } catch (e) {
-      loginLog('gt.injectFailed', '$how: $e');
     }
   }
 
@@ -227,7 +224,6 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
     Timer(const Duration(seconds: 5), () {
       if (_done) return;
       if (_lastHost != 'passport.bilibili.com') {
-        loginLog('gt.fallbackLoad', _lastHost);
         ctr.loadUrl(
           urlRequest: URLRequest(url: WebUri('https://passport.bilibili.com/')),
         );
@@ -236,10 +232,6 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
     Timer(const Duration(seconds: 12), () {
       if (_done) return;
       if (_lastHost != 'passport.bilibili.com') {
-        loginLog('gt.originTimeout', <String, dynamic>{
-          'host': _lastHost,
-          'attempts': _injectAttempts,
-        });
       }
     });
   }
@@ -266,7 +258,6 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
     try {
       state = jsonDecode(raw);
     } catch (e) {
-      loginLog('gt.probeParseFail', '$e / $raw');
       return;
     }
     if (state is! Map) return;
@@ -275,11 +266,6 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
     final String href = '${state['href']}';
     if (host != _lastHost) {
       _lastHost = host;
-      loginLog('gt.origin', <String, dynamic>{
-        'host': host,
-        'href': href,
-        'ready': state['ready'],
-      });
     }
 
     final dynamic gt = state['gt'];
@@ -287,11 +273,6 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
       final String step = '${gt['step']}';
       if (step != _lastStep) {
         _lastStep = step;
-        loginLog('gt.jsStep', <String, dynamic>{
-          'step': step,
-          'error': gt['error'],
-          'hasResult': gt['result'] != null,
-        });
         if (step == 'appended' ||
             step == 'ready' ||
             step == 'showCaptcha-called' ||
@@ -305,7 +286,6 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
       final dynamic result = gt['result'];
       if (result is Map) {
         final data = Map<String, dynamic>.from(result);
-        loginLog('gt.success', data);
         _finish(data);
       } else if (gt['closed'] == true) {
         _finish(null);
@@ -338,11 +318,6 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
 
   @override
   Widget build(BuildContext context) {
-    loginLog('gt.build', <String, dynamic>{
-      'gt': widget.gt,
-      'challenge': maskValue(widget.challenge),
-      'isV4': widget.isV4,
-    });
 
     if (Platform.isLinux) {
       final html = widget.isV4
@@ -363,17 +338,12 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
                 final dataStr = msgStr.substring("success:".length);
                 try {
                   final data = jsonDecode(dataStr);
-                  loginLog('gt.success', data);
                   Get.back(result: data);
                 } catch (e) {
-                  loginLog('gt.decodeError', '$e / $dataStr');
                 }
               } else if (msgStr.startsWith("error:")) {
-                loginLog('gt.error', msgStr);
               } else if (msgStr.startsWith("jserror:")) {
-                loginLog('gt.jsError', msgStr);
               } else if (msgStr.startsWith("log:")) {
-                loginLog('gt.js', msgStr);
               } else if (msgStr.startsWith('close:')) {
                 Get.back();
               }
@@ -417,7 +387,6 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
             pageZoom: 1,
           ),
           onWebViewCreated: (ctr) {
-            loginLog('gt.webViewCreated', 'ok');
             _startPolling(ctr);
             ctr
               ..addJavaScriptHandler(
@@ -425,62 +394,16 @@ class _GeetestWebviewDialogState extends State<GeetestWebviewDialog> {
                 callback: (args) {
                   if (args.isNotEmpty) {
                     if (args[0] case Map<String, dynamic> data) {
-                      loginLog('gt.success', data);
                       _finish(data);
                       return;
                     }
                   }
-                  loginLog('gt.invalidResult', args);
                 },
-              )
-              ..addJavaScriptHandler(
-                handlerName: 'error',
-                callback: (args) => loginLog('gt.error', args),
-              )
-              ..addJavaScriptHandler(
-                handlerName: 'jserror',
-                callback: (args) => loginLog('gt.jsError', args),
-              )
-              ..addJavaScriptHandler(
-                handlerName: 'log',
-                callback: (args) => loginLog('gt.js', args),
               )
               ..addJavaScriptHandler(
                 handlerName: 'close',
                 callback: (args) => _finish(null),
               );
-          },
-          onLoadStart: (ctr, url) {
-            loginLog('gt.loadStart', url?.toString() ?? '');
-          },
-          onLoadStop: (ctr, url) async {
-            loginLog('gt.loadStop', url?.toString() ?? '');
-          },
-          onReceivedError: (ctr, req, err) {
-            loginLog('gt.receivedError', <String, dynamic>{
-              'url': req.url.toString(),
-              'type': err.type.toString(),
-              'desc': err.description,
-            });
-          },
-          onReceivedHttpError: (ctr, req, resp) {
-            loginLog('gt.httpError', <String, dynamic>{
-              'url': req.url.toString(),
-              'status': resp.statusCode,
-            });
-          },
-          onConsoleMessage: (ctr, msg) {
-            final String m = msg.message;
-            loginLog('gt.console', m);
-            if (m.startsWith('GTMSG:')) {
-              loginLog('gt.consoleMsg', m.substring('GTMSG:'.length));
-            }
-          },
-          onUpdateVisitedHistory: (ctr, url, isReload) {
-            loginLog('gt.history', <String, dynamic>{
-              'url': url?.toString(),
-              'isReload': isReload,
-            });
           },
         ),
         if (_loading || _loadError != null)
