@@ -112,6 +112,20 @@ class SSearchController extends GetxController
   bool get enableSearchRcmd => _baseCtr.enableSearchRcmd;
   late final Rx<LoadingState<SearchRcmdData>> recommendData;
 
+  /// 注意力保护：开启时，首次进入搜索页不展示「大家都在搜 / 搜索发现」，
+  /// 搜索一次返回、或在本次打开中第二次点击搜索栏后才展示。
+  bool get attentionProtection => Pref.enablePrelaunchBlankRcmd;
+  late final RxBool showDiscover = RxBool(!attentionProtection);
+  int _searchBarTapCount = 0;
+
+  void onSearchBarTap() {
+    if (!attentionProtection || showDiscover.value) return;
+    _searchBarTapCount++;
+    if (_searchBarTapCount >= 2) {
+      showDiscover.value = true;
+    }
+  }
+
   Future<void> Function() get queryTrendingList => _baseCtr.queryTrendingList;
 
   @override
@@ -192,6 +206,8 @@ class SSearchController extends GetxController
       arguments: {'initIndex': initIndex, 'fromSearch': true},
     )?.then((val) {
       searchFocusNode.requestFocus();
+      // 注意力保护：搜索过一次并返回后，恢复热搜/搜索发现
+      if (attentionProtection) showDiscover.value = true;
       if (val is bool && val) {
         onValueChanged(text);
       }

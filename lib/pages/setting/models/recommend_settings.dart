@@ -36,8 +36,9 @@ List<SettingsModel> get recommendSettings => [
     },
   ),
   SwitchModel(
-    title: '启动后前两次推荐置空',
-    subtitle: '每次启动后前两批推荐的标题、封面和UP主不显示，第3批起恢复',
+    title: '注意力保护',
+    subtitle: '启动后前两批推荐置空；首次进入搜索页不展示「大家都在搜 / 搜索发现」，'
+        '搜索一次返回或再次点击搜索栏后恢复',
     leading: const Icon(Icons.visibility_off_outlined),
     setKey: SettingBoxKey.enablePrelaunchBlankRcmd,
     defaultVal: false,

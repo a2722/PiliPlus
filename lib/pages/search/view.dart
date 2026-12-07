@@ -48,40 +48,43 @@ class _SearchPageState extends State<SearchPage> {
 
   @override
   Widget build(BuildContext context) {
-    final trending = _searchController.enableTrending
-        ? _buildHotSearch()
-        : null;
-    final rcmd = _searchController.enableSearchRcmd
-        ? _buildHotSearch(isTrending: false)
-        : null;
+    return Obx(() {
+      final showDiscover = _searchController.showDiscover.value;
+      final trending = _searchController.enableTrending && showDiscover
+          ? _buildHotSearch()
+          : null;
+      final rcmd = _searchController.enableSearchRcmd && showDiscover
+          ? _buildHotSearch(isTrending: false)
+          : null;
 
-    return SimpleScaffold(
-      appBar: _buildAppBar,
-      body: Padding(
-        padding: .only(left: padding.left, right: padding.right),
-        child: ViewInsetsSafeArea(
-          child: CustomScrollView(
-            slivers: [
-              if (_searchController.searchSuggestion) _buildSearchSuggest(),
-              if (isPortrait) ...[
-                ?trending,
-                _buildHistory,
-                ?rcmd,
-              ] else if (trending != null || rcmd != null)
-                SliverCrossAxisGroup(
-                  slivers: [
-                    SliverMainAxisGroup(slivers: [?trending, ?rcmd]),
-                    _buildHistory,
-                  ],
-                )
-              else
-                _buildHistory,
-              SliverPadding(padding: .only(bottom: padding.bottom)),
-            ],
+      return SimpleScaffold(
+        appBar: _buildAppBar,
+        body: Padding(
+          padding: .only(left: padding.left, right: padding.right),
+          child: ViewInsetsSafeArea(
+            child: CustomScrollView(
+              slivers: [
+                if (_searchController.searchSuggestion) _buildSearchSuggest(),
+                if (isPortrait) ...[
+                  ?trending,
+                  _buildHistory,
+                  ?rcmd,
+                ] else if (trending != null || rcmd != null)
+                  SliverCrossAxisGroup(
+                    slivers: [
+                      SliverMainAxisGroup(slivers: [?trending, ?rcmd]),
+                      _buildHistory,
+                    ],
+                  )
+                else
+                  _buildHistory,
+                SliverPadding(padding: .only(bottom: padding.bottom)),
+              ],
+            ),
           ),
         ),
-      ),
-    );
+      );
+    });
   }
 
   PreferredSizeWidget get _buildAppBar => AppBar(
@@ -121,6 +124,7 @@ class _SearchPageState extends State<SearchPage> {
       controller: _searchController.controller,
       textInputAction: TextInputAction.search,
       onChanged: _searchController.onChange,
+      onTap: _searchController.onSearchBarTap,
       decoration: InputDecoration(
         visualDensity: .standard,
         hintText: _searchController.hintText ?? '搜索',
