@@ -476,6 +476,8 @@ class _LoginPageState extends State<LoginPage> {
                       labelText: '验证码',
                     ),
                     keyboardType: TextInputType.number,
+                    autofillHints: const [AutofillHints.oneTimeCode],
+                    onChanged: _loginPageCtr.onSmsCodeChanged,
                     inputFormatters: <TextInputFormatter>[
                       FilteringTextInputFormatter.digitsOnly,
                     ],

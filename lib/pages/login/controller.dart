@@ -31,6 +31,23 @@ class LoginPageController extends GetxController
   final TextEditingController smsCodeTextController = TextEditingController();
   final TextEditingController cookieTextController = TextEditingController();
 
+  /// iOS 中文键盘的短信自动填充会把整段验证码重复插入（flutter#176872）。
+  /// 正常验证码长度 <= 6；出现 8 位以上且前后两半完全相同时，收敛为一半。
+  static void dedupeSmsCode(String value, TextEditingController controller) {
+    if (value.length < 8 || value.length.isOdd) return;
+    final half = value.length ~/ 2;
+    if (value.substring(0, half) != value.substring(half)) return;
+    final fixed = value.substring(0, half);
+    controller.value = TextEditingValue(
+      text: fixed,
+      selection: TextSelection.collapsed(offset: fixed.length),
+    );
+  }
+
+  void onSmsCodeChanged(String value) {
+    dedupeSmsCode(value, smsCodeTextController);
+  }
+
   late final codeInfo =
       LoadingState<({String authCode, String url})>.loading().obs;
 
@@ -480,6 +497,13 @@ class LoginPageController extends GetxController
                   style: const TextStyle(fontSize: 15),
                   controller: textFieldController,
                   textAlign: TextAlign.center,
+                  keyboardType: TextInputType.number,
+                  autofillHints: const [AutofillHints.oneTimeCode],
+                  inputFormatters: <TextInputFormatter>[
+                    FilteringTextInputFormatter.digitsOnly,
+                  ],
+                  onChanged: (value) =>
+                      dedupeSmsCode(value, textFieldController),
                   decoration: InputDecoration(
                     hintText: "请输入短信验证码",
                     hintStyle: const TextStyle(fontSize: 15),
@@ -685,6 +709,13 @@ class LoginPageController extends GetxController
                   style: const TextStyle(fontSize: 15),
                   controller: textFieldController,
                   textAlign: TextAlign.center,
+                  keyboardType: TextInputType.number,
+                  autofillHints: const [AutofillHints.oneTimeCode],
+                  inputFormatters: <TextInputFormatter>[
+                    FilteringTextInputFormatter.digitsOnly,
+                  ],
+                  onChanged: (value) =>
+                      dedupeSmsCode(value, textFieldController),
                   decoration: InputDecoration(
                     hintText: "请输入短信验证码",
                     hintStyle: const TextStyle(fontSize: 15),
