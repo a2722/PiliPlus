@@ -8,6 +8,7 @@ import 'package:PiliPlus/pages/main/controller.dart';
 import 'package:PiliPlus/pages/mine/controller.dart';
 import 'package:PiliPlus/utils/extension/get_ext.dart';
 import 'package:PiliPlus/utils/feed_back.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:get/get.dart';
 import 'package:material_design_icons_flutter/material_design_icons_flutter.dart';
 import 'package:material_ui/material_ui.dart';
@@ -282,8 +283,11 @@ Widget msgBadge(MainController mainController) {
             Get.toNamed('/whisper');
           },
           icon: Badge(
+            // 注意力保护开启时不显示消息红点/数字
             isLabelVisible:
-                mainController.msgBadgeMode != .hidden && count != null,
+                mainController.msgBadgeMode != .hidden &&
+                count != null &&
+                !Pref.enablePrelaunchBlankRcmd,
             alignment: isNumBadge
                 ? const Alignment(0.0, -0.85)
                 : const Alignment(1.0, -0.85),

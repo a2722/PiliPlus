@@ -204,7 +204,20 @@ class _DynamicsPageState extends CommonPageState<DynamicsPage>
       ),
       drawer: drawer,
       endDrawer: endDrawer,
-      body: onBuild(child),
+      body: Obx(() {
+        // 注意力保护：首次进入先空白；双击空白或切走再回来才显示内容
+        if (_dynamicsController.attentionBlank.value) {
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onDoubleTap: _dynamicsController.revealAttentionBlank,
+            child: ColoredBox(
+              color: colorScheme.surface,
+              child: const SizedBox.expand(),
+            ),
+          );
+        }
+        return onBuild(child);
+      }),
     );
   }
 }

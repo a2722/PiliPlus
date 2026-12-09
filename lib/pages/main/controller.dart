@@ -293,6 +293,12 @@ class MainController extends GetxController
 
     final currentNav = navigationBars[value];
     if (value != selectedIndex.value) {
+      // 注意力保护：离开动态页后再回来视为主动操作，恢复内容
+      if (navigationBars[selectedIndex.value] ==
+              NavigationBarType.dynamics &&
+          currentNav != NavigationBarType.dynamics) {
+        dynamicController.revealAttentionBlank();
+      }
       selectedIndex.value = value;
       if (mainTabBarView) {
         controller.animateTo(value);

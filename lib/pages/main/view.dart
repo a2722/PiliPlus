@@ -17,6 +17,7 @@ import 'package:PiliPlus/utils/extension/theme_ext.dart';
 import 'package:PiliPlus/utils/mobile_observer.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
@@ -391,7 +392,9 @@ class _MainAppState extends PopScopeState<MainApp>
             () {
               final dynCount = _mainController.dynCount.value;
               return Badge(
-                isLabelVisible: dynCount > 0,
+                // 注意力保护开启时不显示动态红点/数字
+                isLabelVisible:
+                    dynCount > 0 && !Pref.enablePrelaunchBlankRcmd,
                 label: _mainController.dynamicBadgeMode == .number
                     ? Text(dynCount.toString())
                     : null,

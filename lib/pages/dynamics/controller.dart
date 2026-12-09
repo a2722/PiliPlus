@@ -32,6 +32,13 @@ class DynamicsController
 
   final upPanelPosition = Pref.upPanelPosition;
 
+  /// 注意力保护：首次进入动态页时先展示空白，双击空白或切走再回来才恢复
+  late final RxBool attentionBlank = RxBool(Pref.enablePrelaunchBlankRcmd);
+
+  void revealAttentionBlank() {
+    if (attentionBlank.value) attentionBlank.value = false;
+  }
+
   @override
   final AccountService accountService = Get.find<AccountService>();
 
@@ -53,6 +60,8 @@ class DynamicsController
       length: DynamicsTabType.values.length,
       initialIndex: Pref.defaultDynamicTypeIndex,
     );
+    // 切到别的动态选项卡也算主动操作：恢复被注意力保护遮住的内容
+    tabController.addListener(revealAttentionBlank);
     queryData();
   }
 

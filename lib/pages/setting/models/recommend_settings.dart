@@ -37,8 +37,8 @@ List<SettingsModel> get recommendSettings => [
   ),
   SwitchModel(
     title: '注意力保护',
-    subtitle: '启动后前两批推荐置空；首次进入搜索页不展示「大家都在搜 / 搜索发现」，'
-        '搜索一次返回或再次点击搜索栏后恢复',
+    subtitle: '启动后前两批推荐置空；首次进搜索页隐藏热搜/搜索发现；'
+        '首次进动态页空白（双击或切走恢复）；隐藏动态与消息红点',
     leading: const Icon(Icons.visibility_off_outlined),
     setKey: SettingBoxKey.enablePrelaunchBlankRcmd,
     defaultVal: false,
