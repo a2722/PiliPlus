@@ -63,6 +63,17 @@ class BaseSearchController extends GetxController {
   final enableTrending = Pref.enableTrending;
   final enableSearchRcmd = Pref.enableSearchRcmd;
 
+  // 注意力保护（本次启动内有效）：
+  // 首次进入搜索页隐藏「大家都在搜 / 搜索发现」，双击空白、
+  // 搜索一次、或第二次进入搜索页后解锁，直到 App 退出。
+  bool get attentionProtection => Pref.enablePrelaunchBlankRcmd;
+  final RxBool discoverRevealed = RxBool(false);
+  int searchEntryCount = 0;
+
+  void revealDiscover() {
+    if (!discoverRevealed.value) discoverRevealed.value = true;
+  }
+
   @override
   void onInit() {
     super.onInit();
@@ -86,7 +97,10 @@ class SSearchController extends GetxController
 
   final searchFocusNode = FocusNode();
   final controller = TextEditingController();
-  final _baseCtr = Get.putOrFind(BaseSearchController.new);
+  // 注意力保护的状态需要跨多次进入搜索页保持（仅本次启动内），因此常驻
+  final _baseCtr = Get.isRegistered<BaseSearchController>()
+      ? Get.find<BaseSearchController>()
+      : Get.put(BaseSearchController(), permanent: true);
 
   String? hintText;
 
@@ -113,24 +127,22 @@ class SSearchController extends GetxController
   late final Rx<LoadingState<SearchRcmdData>> recommendData;
 
   /// 注意力保护：开启时，首次进入搜索页不展示「大家都在搜 / 搜索发现」，
-  /// 搜索一次返回、或在本次打开中第二次点击搜索栏后才展示。
-  bool get attentionProtection => Pref.enablePrelaunchBlankRcmd;
-  late final RxBool showDiscover = RxBool(!attentionProtection);
-  int _searchBarTapCount = 0;
+  /// 双击空白、搜索一次、或第二次进入搜索页后解锁（本次启动内有效）。
+  bool get discoverHidden =>
+      _baseCtr.attentionProtection && !_baseCtr.discoverRevealed.value;
 
-  void onSearchBarTap() {
-    if (!attentionProtection || showDiscover.value) return;
-    _searchBarTapCount++;
-    if (_searchBarTapCount >= 2) {
-      showDiscover.value = true;
-    }
-  }
+  void revealDiscover() => _baseCtr.revealDiscover();
 
   Future<void> Function() get queryTrendingList => _baseCtr.queryTrendingList;
 
   @override
   void onInit() {
     super.onInit();
+    // 注意力保护：本次启动内第二次进入搜索页时解锁
+    _baseCtr.searchEntryCount++;
+    if (_baseCtr.searchEntryCount >= 2) {
+      _baseCtr.revealDiscover();
+    }
     final params = Get.parameters;
     hintText = params['hintText'];
     final text = params['text'];
@@ -186,6 +198,9 @@ class SSearchController extends GetxController
 
     final text = controller.text;
 
+    // 注意力保护：搜索一次即解锁热搜/搜索发现（本次启动内有效）
+    _baseCtr.revealDiscover();
+
     if (await PiliScheme.routePushFromUrl(text, selfHandle: true)) {
       return;
     }
@@ -206,8 +221,6 @@ class SSearchController extends GetxController
       arguments: {'initIndex': initIndex, 'fromSearch': true},
     )?.then((val) {
       searchFocusNode.requestFocus();
-      // 注意力保护：搜索过一次并返回后，恢复热搜/搜索发现
-      if (attentionProtection) showDiscover.value = true;
       if (val is bool && val) {
         onValueChanged(text);
       }

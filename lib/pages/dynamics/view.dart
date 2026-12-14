@@ -212,7 +212,15 @@ class _DynamicsPageState extends CommonPageState<DynamicsPage>
             onDoubleTap: _dynamicsController.revealAttentionBlank,
             child: ColoredBox(
               color: colorScheme.surface,
-              child: const SizedBox.expand(),
+              child: Center(
+                child: Text(
+                  '双击以显示隐藏内容',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: colorScheme.outline,
+                  ),
+                ),
+              ),
             ),
           );
         }

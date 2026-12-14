@@ -49,7 +49,7 @@ class _SearchPageState extends State<SearchPage> {
   @override
   Widget build(BuildContext context) {
     return Obx(() {
-      final showDiscover = _searchController.showDiscover.value;
+      final showDiscover = !_searchController.discoverHidden;
       final trending = _searchController.enableTrending && showDiscover
           ? _buildHotSearch()
           : null;
@@ -65,6 +65,7 @@ class _SearchPageState extends State<SearchPage> {
             child: CustomScrollView(
               slivers: [
                 if (_searchController.searchSuggestion) _buildSearchSuggest(),
+                if (_searchController.discoverHidden) _buildHiddenHint(),
                 if (isPortrait) ...[
                   ?trending,
                   _buildHistory,
@@ -124,7 +125,6 @@ class _SearchPageState extends State<SearchPage> {
       controller: _searchController.controller,
       textInputAction: TextInputAction.search,
       onChanged: _searchController.onChange,
-      onTap: _searchController.onSearchBarTap,
       decoration: InputDecoration(
         visualDensity: .standard,
         hintText: _searchController.hintText ?? '搜索',
@@ -175,6 +175,27 @@ class _SearchPageState extends State<SearchPage> {
             )
           : const SliverToBoxAdapter();
     });
+  }
+
+  Widget _buildHiddenHint() {
+    return SliverToBoxAdapter(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onDoubleTap: _searchController.revealDiscover,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 60),
+          child: Center(
+            child: Text(
+              '双击以显示隐藏内容',
+              style: TextStyle(
+                fontSize: 13,
+                color: theme.colorScheme.outline,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _buildHotSearch({
