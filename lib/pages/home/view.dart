@@ -4,6 +4,7 @@ import 'package:PiliPlus/common/widgets/image/network_img_layer.dart';
 import 'package:PiliPlus/common/widgets/scroll_physics.dart' show tabBarView;
 import 'package:PiliPlus/pages/common/common_page.dart';
 import 'package:PiliPlus/pages/home/controller.dart';
+import 'package:PiliPlus/pages/login/controller.dart';
 import 'package:PiliPlus/pages/main/controller.dart';
 import 'package:PiliPlus/pages/mine/controller.dart';
 import 'package:PiliPlus/utils/extension/get_ext.dart';
@@ -100,7 +101,11 @@ class _HomePageState extends CommonPageState<HomePage>
         const SizedBox(width: 4),
         msgBadge(_mainController),
         const SizedBox(width: 8),
-        userAvatar(colorScheme: _colorScheme, mainController: _mainController),
+        userAvatar(
+          context: context,
+          colorScheme: _colorScheme,
+          mainController: _mainController,
+        ),
       ],
     );
     if (_homeController.hideTopBar) {
@@ -192,6 +197,7 @@ class _HomePageState extends CommonPageState<HomePage>
 }
 
 Widget userAvatar({
+  required BuildContext context,
   required ColorScheme colorScheme,
   required MainController mainController,
 }) {
@@ -214,6 +220,8 @@ Widget userAvatar({
                   type: .transparency,
                   child: InkWell(
                     onTap: mainController.toMinePage,
+                    onLongPress: () =>
+                        LoginPageController.switchAccountDialog(context),
                     splashColor: colorScheme.primaryContainer.withValues(
                       alpha: 0.3,
                     ),
