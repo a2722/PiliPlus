@@ -7,6 +7,7 @@ import 'package:PiliPlus/pages/home/controller.dart';
 import 'package:PiliPlus/pages/login/controller.dart';
 import 'package:PiliPlus/pages/main/controller.dart';
 import 'package:PiliPlus/pages/mine/controller.dart';
+import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/extension/get_ext.dart';
 import 'package:PiliPlus/utils/feed_back.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -257,17 +258,24 @@ Widget userAvatar({
         return SizedBox(
           width: 38,
           height: 38,
-          child: IconButton(
-            tooltip: '点击登录',
-            style: IconButton.styleFrom(
-              padding: .zero,
-              backgroundColor: colorScheme.onInverseSurface,
-            ),
-            onPressed: mainController.toMinePage,
-            icon: Icon(
-              Icons.person_rounded,
-              size: 22,
-              color: colorScheme.primary,
+          child: Material(
+            color: colorScheme.onInverseSurface,
+            shape: const CircleBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: mainController.toMinePage,
+              // 未登录但以前登录过账号：长按仍可弹出账号切换列表
+              onLongPress: Accounts.account.isNotEmpty
+                  ? () => LoginPageController.switchAccountDialog(context)
+                  : null,
+              customBorder: const CircleBorder(),
+              child: Center(
+                child: Icon(
+                  Icons.person_rounded,
+                  size: 22,
+                  color: colorScheme.primary,
+                ),
+              ),
             ),
           ),
         );
