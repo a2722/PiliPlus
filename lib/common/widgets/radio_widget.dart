@@ -8,6 +8,7 @@ class RadioWidget<T> extends StatefulWidget {
   final bool tristate;
   final EdgeInsetsGeometry? padding;
   final MainAxisSize mainAxisSize;
+  final VoidCallback? onTap;
 
   const RadioWidget({
     super.key,
@@ -17,6 +18,7 @@ class RadioWidget<T> extends StatefulWidget {
     this.tristate = false,
     this.padding,
     this.mainAxisSize = MainAxisSize.min,
+    this.onTap,
   });
 
   @override
@@ -57,9 +59,11 @@ class RadioWidgetState<T> extends State<RadioWidget<T>> with RadioClient<T> {
   void _handleTap() {
     if (checked) {
       if (tristate) registry!.onChanged(null);
+      widget.onTap?.call();
       return;
     }
     registry!.onChanged(radioValue);
+    widget.onTap?.call();
   }
 
   @override

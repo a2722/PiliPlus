@@ -1112,7 +1112,10 @@ class LoginPageController extends GetxController
     }
   }
 
-  static Future<void>? switchAccountDialog(BuildContext parentContext) {
+  static Future<void>? switchAccountDialog(
+    BuildContext parentContext, {
+    bool instantSwitch = false,
+  }) {
     // if (Accounts.account.isEmpty) {
     //   SmartDialog.showToast('请先登录');
     //   return Get.toNamed('/loginPage');
@@ -1126,6 +1129,23 @@ class LoginPageController extends GetxController
     };
     bool quickSelect = selectAccount.every((e) => e == selectAccount.first);
     final fetchingProfiles = <int>{};
+    void applySelection() {
+      for (final type in AccountType.values) {
+        final index = type.index;
+        final account = quickSelect
+            ? selectAccount.first
+            : selectAccount[index];
+        if (account != Accounts.accountMode[index]) {
+          Accounts.set(type, account);
+        }
+      }
+    }
+
+    void applyQuick(Account account) {
+      selectAccount.fillRange(0, selectAccount.length, account);
+      applySelection();
+      Get.back();
+    }
     return showDialog(
       context: parentContext,
       builder: (context) {
@@ -1204,7 +1224,10 @@ class LoginPageController extends GetxController
                   Get.back();
                   await Get.toNamed('/loginPage');
                   if (parentContext.mounted) {
-                    switchAccountDialog(parentContext);
+                    switchAccountDialog(
+                      parentContext,
+                      instantSwitch: instantSwitch,
+                    );
                   }
                 },
                 iconSize: 18,
@@ -1225,6 +1248,7 @@ class LoginPageController extends GetxController
                       builder: (context) => RadioGroup<Account>(
                         groupValue: selectAccount[0],
                         onChanged: (v) {
+                          if (instantSwitch) return;
                           selectAccount.fillRange(0, selectAccount.length, v);
                           (context as Element).markNeedsBuild();
                         },
@@ -1236,6 +1260,9 @@ class LoginPageController extends GetxController
                                   value: entry.key,
                                   title: entry.value,
                                   leading: buildLeading(entry.key),
+                                  onTap: instantSwitch
+                                      ? () => applyQuick(entry.key)
+                                      : null,
                                   mainAxisSize: .max,
                                   padding: PlatformUtils.isDesktop
                                       ? const .only(left: 12)
@@ -1273,27 +1300,24 @@ class LoginPageController extends GetxController
                     ),
             ),
           ),
-          actions: [
-            TextButton(
-              onPressed: Get.back,
-              child: Text('取消', style: TextStyle(color: colorScheme.outline)),
-            ),
-            TextButton(
-              onPressed: () {
-                Get.back();
-                for (final type in AccountType.values) {
-                  final index = type.index;
-                  final account = quickSelect
-                      ? selectAccount.first
-                      : selectAccount[index];
-                  if (account != Accounts.accountMode[index]) {
-                    Accounts.set(type, account);
-                  }
-                }
-              },
-              child: const Text('确定'),
-            ),
-          ],
+          actions: instantSwitch && quickSelect
+              ? null
+              : [
+                  TextButton(
+                    onPressed: Get.back,
+                    child: Text(
+                      '取消',
+                      style: TextStyle(color: colorScheme.outline),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      Get.back();
+                      applySelection();
+                    },
+                    child: const Text('确定'),
+                  ),
+                ],
         );
       },
     );

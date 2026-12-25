@@ -11,6 +11,11 @@ import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/extension/get_ext.dart';
 import 'package:PiliPlus/utils/feed_back.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
+import 'package:flutter/gestures.dart'
+    show
+        GestureRecognizerFactory,
+        GestureRecognizerFactoryWithHandlers,
+        LongPressGestureRecognizer;
 import 'package:get/get.dart';
 import 'package:material_design_icons_flutter/material_design_icons_flutter.dart';
 import 'package:material_ui/material_ui.dart';
@@ -197,6 +202,27 @@ class _HomePageState extends CommonPageState<HomePage>
   }
 }
 
+const _avatarLongPressDuration = Duration(milliseconds: 200);
+
+Widget _wrapAvatarLongPress({
+  required VoidCallback? onLongPress,
+  required Widget child,
+}) {
+  if (onLongPress == null) return child;
+  return RawGestureDetector(
+    gestures: <Type, GestureRecognizerFactory>{
+      LongPressGestureRecognizer:
+          GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
+            () => LongPressGestureRecognizer(
+              duration: _avatarLongPressDuration,
+            ),
+            (instance) => instance.onLongPress = onLongPress,
+          ),
+    },
+    child: child,
+  );
+}
+
 Widget userAvatar({
   required BuildContext context,
   required ColorScheme colorScheme,
@@ -217,16 +243,20 @@ Widget userAvatar({
                 src: mainController.accountService.face.value,
               ),
               Positioned.fill(
-                child: Material(
-                  type: .transparency,
-                  child: InkWell(
-                    onTap: mainController.toMinePage,
-                    onLongPress: () =>
-                        LoginPageController.switchAccountDialog(context),
-                    splashColor: colorScheme.primaryContainer.withValues(
-                      alpha: 0.3,
+                child: _wrapAvatarLongPress(
+                  onLongPress: () => LoginPageController.switchAccountDialog(
+                    context,
+                    instantSwitch: true,
+                  ),
+                  child: Material(
+                    type: .transparency,
+                    child: InkWell(
+                      onTap: mainController.toMinePage,
+                      splashColor: colorScheme.primaryContainer.withValues(
+                        alpha: 0.3,
+                      ),
+                      customBorder: const CircleBorder(),
                     ),
-                    customBorder: const CircleBorder(),
                   ),
                 ),
               ),
@@ -258,22 +288,27 @@ Widget userAvatar({
         return SizedBox(
           width: 38,
           height: 38,
-          child: Material(
-            color: colorScheme.onInverseSurface,
-            shape: const CircleBorder(),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: mainController.toMinePage,
-              // 未登录但以前登录过账号：长按仍可弹出账号切换列表
-              onLongPress: Accounts.account.isNotEmpty
-                  ? () => LoginPageController.switchAccountDialog(context)
-                  : null,
-              customBorder: const CircleBorder(),
-              child: Center(
-                child: Icon(
-                  Icons.person_rounded,
-                  size: 22,
-                  color: colorScheme.primary,
+          child: _wrapAvatarLongPress(
+            // 未登录但以前登录过账号：长按仍可弹出账号切换列表
+            onLongPress: Accounts.account.isNotEmpty
+                ? () => LoginPageController.switchAccountDialog(
+                    context,
+                    instantSwitch: true,
+                  )
+                : null,
+            child: Material(
+              color: colorScheme.onInverseSurface,
+              shape: const CircleBorder(),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: mainController.toMinePage,
+                customBorder: const CircleBorder(),
+                child: Center(
+                  child: Icon(
+                    Icons.person_rounded,
+                    size: 22,
+                    color: colorScheme.primary,
+                  ),
                 ),
               ),
             ),
